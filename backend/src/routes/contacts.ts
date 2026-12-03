@@ -5,16 +5,28 @@ import { UpdateContactStatusBody } from '../types';
 
 const router = Router();
 
-// ─── in_progress claim registry ────────────────────────────────────────────────
-// Tracks when each contact was claimed (picked via /next). Claims older than
-// 15 minutes — or claims lost to a server restart — are released back into the
-// pool so an agent who closed the app without logging doesn't wedge a contact.
+// ─── in_progress claim tracking ───────────────────────────────────────────────
+// A contact picked via /next is claimed (status in_progress) so no other agent
+// receives it. Claims expire after 15 minutes so an agent who closes the app
+// without logging doesn't wedge a contact forever.
+//
+// The expiry timestamp is stored in contacts.locked_at (see the migration in
+// supabase/schema.sql). Until that column is added, we fall back to an
+// in-memory registry — which only holds on a single server instance, so
+// running the migration is strongly recommended for serverless deploys.
 const CLAIM_TTL_MS = 15 * 60 * 1000;
 const claims = new Map<string, number>(); // contactId → claim timestamp
 
-function isClaimStale(contactId: string): boolean {
+/** null = not yet probed; true/false after the first write attempt. */
+let supportsLockedAt: boolean | null = null;
+
+function isClaimStale(contactId: string, lockedAt?: string | null): boolean {
+  if (lockedAt) {
+    return Date.now() - new Date(lockedAt).getTime() > CLAIM_TTL_MS;
+  }
   const t = claims.get(contactId);
-  // Unknown claim (server restarted while an agent was mid-call) is stale.
+  // Unknown claim (server restarted / different instance on an un-migrated
+  // DB) — releasing is the safer failure mode.
   return t === undefined || Date.now() - t > CLAIM_TTL_MS;
 }
 
@@ -84,7 +96,7 @@ router.patch('/:id/status', requireAuth, async (req: AuthRequest, res: Response)
   // Verify ownership
   const { data: contact, error: conErr } = await supabaseAdmin
     .from('contacts')
-    .select('id, status, campaign_id, campaigns!inner(user_id)')
+    .select('id, status, campaign_id, follow_up_at, campaigns!inner(user_id)')
     .eq('id', req.params.id)
     .eq('campaigns.user_id', req.userId!)
     .single();
@@ -98,19 +110,30 @@ router.patch('/:id/status', requireAuth, async (req: AuthRequest, res: Response)
     patch.follow_up_at = body.follow_up_at || null;
   }
 
-  // Skipping a claimed (in_progress) contact releases it back into the pool
-  // for other agents — requeue it at the END of the campaign so the agent who
-  // skipped doesn't immediately receive it again from /next.
-  if (body.status === 'pending' && contact.status === 'in_progress') {
+  // Releasing a claimed (in_progress) contact:
+  //  • A due recall goes back to 'called' with its follow-up pushed out 30
+  //    minutes, so it resurfaces for any agent without bouncing straight
+  //    back to the one who just skipped it.
+  //  • A plain contact goes back to 'pending' requeued at the END of the
+  //    campaign, so the skipping agent doesn't immediately receive it again.
+  if (contact.status === 'in_progress') {
     claims.delete(req.params.id);
-    const { data: maxRow } = await supabaseAdmin
-      .from('contacts')
-      .select('sort_order')
-      .eq('campaign_id', contact.campaign_id)
-      .order('sort_order', { ascending: false })
-      .limit(1)
-      .single();
-    patch.sort_order = ((maxRow?.sort_order as number | undefined) ?? 0) + 1;
+    const dueRecall = !!contact.follow_up_at && new Date(contact.follow_up_at).getTime() <= Date.now();
+    if (body.status === 'pending' && dueRecall) {
+      patch.status = 'called';
+      if (patch.follow_up_at === undefined) {
+        patch.follow_up_at = new Date(Date.now() + 30 * 60 * 1000).toISOString();
+      }
+    } else if (body.status === 'pending') {
+      const { data: maxRow } = await supabaseAdmin
+        .from('contacts')
+        .select('sort_order')
+        .eq('campaign_id', contact.campaign_id)
+        .order('sort_order', { ascending: false })
+        .limit(1)
+        .single();
+      patch.sort_order = ((maxRow?.sort_order as number | undefined) ?? 0) + 1;
+    }
   }
 
   const { data, error } = await supabaseAdmin
@@ -173,19 +196,39 @@ router.get('/campaign/:campaignId/next', requireAuth, async (req: AuthRequest, r
   // without logging, or the backend restarted). Contacts that carried a
   // follow_up_at go back to 'called' so they resurface as overdue recalls;
   // plain ones go back to 'pending'.
-  const { data: stale } = await supabaseAdmin
+  type StaleRow = { id: string; follow_up_at: string | null; locked_at?: string | null };
+  type StaleResult = { data: StaleRow[] | null; error: { message: string } | null };
+
+  let staleRes = (await supabaseAdmin
     .from('contacts')
-    .select('id, follow_up_at')
+    .select(supportsLockedAt === false ? 'id, follow_up_at' : 'id, follow_up_at, locked_at')
     .eq('campaign_id', req.params.campaignId)
     .eq('status', 'in_progress')
-    .limit(50);
+    .limit(50)) as unknown as StaleResult;
 
-  for (const c of stale || []) {
-    if (isClaimStale(c.id)) {
+  // Un-migrated DB (no locked_at column) — retry the plain select.
+  if (staleRes.error && /locked_at/i.test(staleRes.error.message || '')) {
+    supportsLockedAt = false;
+    staleRes = (await supabaseAdmin
+      .from('contacts')
+      .select('id, follow_up_at')
+      .eq('campaign_id', req.params.campaignId)
+      .eq('status', 'in_progress')
+      .limit(50)) as unknown as StaleResult;
+  } else if (!staleRes.error) {
+    supportsLockedAt = true;
+  }
+
+  for (const c of staleRes.data || []) {
+    if (isClaimStale(c.id, c.locked_at)) {
       claims.delete(c.id);
+      const release: Record<string, unknown> = {
+        status: c.follow_up_at ? 'called' : 'pending',
+      };
+      if (supportsLockedAt) release.locked_at = null;
       await supabaseAdmin
         .from('contacts')
-        .update({ status: c.follow_up_at ? 'called' : 'pending' })
+        .update(release)
         .eq('id', c.id)
         .eq('status', 'in_progress'); // only release if nobody re-claimed it meanwhile
     }
@@ -216,15 +259,37 @@ router.get('/campaign/:campaignId/next', requireAuth, async (req: AuthRequest, r
 
   // ── Atomically claim the first candidate still in its expected status ─────
   for (const candidate of candidates) {
-    const { data: claimed, error: claimErr } = await supabaseAdmin
+    // Stamp the claim expiry into locked_at when the column exists; on an
+    // un-migrated DB fall back to the in-memory registry.
+    const claimPayload: Record<string, unknown> = { status: 'in_progress' };
+    if (supportsLockedAt !== false) {
+      claimPayload.locked_at = new Date().toISOString();
+    }
+
+    let claimRes = await supabaseAdmin
       .from('contacts')
-      .update({ status: 'in_progress' })
+      .update(claimPayload)
       .eq('id', candidate.id)
       .eq('status', candidate.status) // claim succeeds only if the row is still in the state we read
       .select(CONTACT_SELECT)
       .single();
 
-    if (claimed) {
+    if (claimRes.error && supportsLockedAt !== false && /locked_at/i.test(claimRes.error.message || '')) {
+      // Column missing — remember and retry without it (in-memory claim only).
+      supportsLockedAt = false;
+      delete claimPayload.locked_at;
+      claimRes = await supabaseAdmin
+        .from('contacts')
+        .update(claimPayload)
+        .eq('id', candidate.id)
+        .eq('status', candidate.status)
+        .select(CONTACT_SELECT)
+        .single();
+    } else if (!claimRes.error && supportsLockedAt === null) {
+      supportsLockedAt = true;
+    }
+
+    if (claimRes.data) {
       claims.set(candidate.id, Date.now());
       // Prune expired entries so the map doesn't grow forever
       if (claims.size > 500) {
@@ -232,9 +297,10 @@ router.get('/campaign/:campaignId/next', requireAuth, async (req: AuthRequest, r
           if (Date.now() - t > CLAIM_TTL_MS) claims.delete(id);
         }
       }
-      res.json(claimed);
+      res.json(claimRes.data);
       return;
     }
+    const claimErr = claimRes.error;
     if (claimErr && claimErr.code !== 'PGRST116') {
       res.status(500).json({ error: claimErr.message });
       return;

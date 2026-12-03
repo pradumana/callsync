@@ -36,6 +36,7 @@ create table if not exists contacts (
   status           text not null default 'pending'
                      check (status in ('pending','in_progress','called','completed','skipped')),
   follow_up_at     timestamptz,
+  locked_at        timestamptz,
   sort_order       integer not null default 0,
   created_at       timestamptz not null default now()
 );
@@ -123,6 +124,10 @@ create policy "Users can manage call attempts for their contacts"
 --   alter table contacts add constraint contacts_status_check
 --     check (status in ('pending','in_progress','called','completed','skipped'));
 --
--- 2. Stamp call attempts with the agent who made the call:
+-- 2. Track when a contact was claimed so the 15-minute lock can expire even
+--    across server restarts / serverless instances:
+--   alter table contacts add column if not exists locked_at timestamptz;
+--
+-- 3. Stamp call attempts with the agent who made the call:
 --   alter table call_attempts
 --     add column if not exists agent_id uuid references auth.users(id) on delete set null;
