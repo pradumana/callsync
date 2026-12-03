@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback, useRef } from 'react';
 import {
   View, Text, FlatList, TouchableOpacity, StyleSheet,
   RefreshControl, ActivityIndicator, Alert,
@@ -6,6 +6,7 @@ import {
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { RootStackParamList } from '../navigation';
 import api from '../lib/api';
+import { supabase } from '../lib/supabase';
 import { useAuth } from '../contexts/AuthContext';
 import { Campaign, Contact } from '../types';
 import { formatDistanceToNow } from 'date-fns';
@@ -49,7 +50,29 @@ export default function DashboardScreen({ navigation }: Props) {
         </TouchableOpacity>
       ),
     });
+
+    // Realtime: campaigns, contacts, and call attempts pushed from the web
+    // app (or another device) appear on this dashboard without a manual refresh.
+    const channel = supabase
+      .channel('mobile-dashboard')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'campaigns' }, () => fetchData())
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'contacts' }, () => fetchData())
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'call_attempts' }, () => fetchData())
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
   }, [fetchData]);
+
+  // Keep the screen data fresh when the user returns to it after a call
+  const isFocusedRef = useRef(true);
+  useEffect(() => {
+    const unsub = navigation.addListener('focus', () => {
+      if (isFocusedRef.current) fetchData();
+    });
+    return unsub;
+  }, [navigation, fetchData]);
 
   const handleSignOut = async () => {
     try { await signOut(); } catch { /* ignore */ }

@@ -41,7 +41,19 @@ export default function CampaignScreen({ route, navigation }: Props) {
   useEffect(() => {
     fetchContacts();
     navigation.setOptions({ title: campaignName });
-  }, [fetchContacts]);
+
+    // Realtime: statuses and call attempts made on the web (or another
+    // device) update this campaign's contact list without a manual refresh.
+    const channel = supabase
+      .channel(`campaign-${campaignId}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'contacts' }, () => fetchContacts())
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'call_attempts' }, () => fetchContacts())
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [fetchContacts, campaignId, campaignName, navigation]);
 
   const handleDownload = async () => {
     try {
