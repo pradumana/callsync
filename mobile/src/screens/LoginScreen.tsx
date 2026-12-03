@@ -1,0 +1,132 @@
+import React, { useState } from 'react';
+import {
+  View, Text, TextInput, TouchableOpacity, StyleSheet,
+  KeyboardAvoidingView, Platform, ScrollView, ActivityIndicator, Alert,
+} from 'react-native';
+import { useAuth } from '../contexts/AuthContext';
+
+export default function LoginScreen() {
+  const { signIn, signUp } = useAuth();
+  const [mode, setMode] = useState<'login' | 'register'>('login');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [loading, setLoading] = useState(false);
+
+  const handleSubmit = async () => {
+    if (!email.trim() || !password.trim()) {
+      Alert.alert('Error', 'Please enter email and password');
+      return;
+    }
+    setLoading(true);
+    try {
+      if (mode === 'login') {
+        await signIn(email.trim(), password);
+      } else {
+        await signUp(email.trim(), password);
+        Alert.alert('Account created', 'You can now sign in with your credentials.');
+        setMode('login');
+      }
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'An error occurred';
+      Alert.alert('Error', msg);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <KeyboardAvoidingView
+      style={styles.flex}
+      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+    >
+      <ScrollView contentContainerStyle={styles.container}>
+        {/* Logo */}
+        <View style={styles.logo}>
+          <View style={styles.logoBox}>
+            <Text style={styles.logoIcon}>📞</Text>
+          </View>
+          <Text style={styles.title}>CallSync</Text>
+          <Text style={styles.subtitle}>Calling assistant</Text>
+        </View>
+
+        {/* Form */}
+        <View style={styles.card}>
+          <Text style={styles.heading}>
+            {mode === 'login' ? 'Sign in' : 'Create account'}
+          </Text>
+
+          <Text style={styles.label}>Email</Text>
+          <TextInput
+            style={styles.input}
+            value={email}
+            onChangeText={setEmail}
+            placeholder="you@example.com"
+            keyboardType="email-address"
+            autoCapitalize="none"
+            autoCorrect={false}
+          />
+
+          <Text style={styles.label}>Password</Text>
+          <TextInput
+            style={styles.input}
+            value={password}
+            onChangeText={setPassword}
+            placeholder="••••••••"
+            secureTextEntry
+          />
+
+          <TouchableOpacity
+            style={[styles.button, loading && styles.buttonDisabled]}
+            onPress={handleSubmit}
+            disabled={loading}
+          >
+            {loading ? (
+              <ActivityIndicator color="#fff" />
+            ) : (
+              <Text style={styles.buttonText}>
+                {mode === 'login' ? 'Sign in' : 'Create account'}
+              </Text>
+            )}
+          </TouchableOpacity>
+
+          <TouchableOpacity onPress={() => setMode(mode === 'login' ? 'register' : 'login')}>
+            <Text style={styles.switchText}>
+              {mode === 'login' ? "Don't have an account? Sign up" : 'Already have an account? Sign in'}
+            </Text>
+          </TouchableOpacity>
+        </View>
+      </ScrollView>
+    </KeyboardAvoidingView>
+  );
+}
+
+const styles = StyleSheet.create({
+  flex: { flex: 1, backgroundColor: '#f8fafc' },
+  container: { flexGrow: 1, justifyContent: 'center', padding: 24 },
+  logo: { alignItems: 'center', marginBottom: 32 },
+  logoBox: {
+    width: 64, height: 64, borderRadius: 16,
+    backgroundColor: '#4f46e5', justifyContent: 'center', alignItems: 'center', marginBottom: 12,
+  },
+  logoIcon: { fontSize: 28 },
+  title: { fontSize: 28, fontWeight: '700', color: '#111827' },
+  subtitle: { fontSize: 14, color: '#6b7280', marginTop: 4 },
+  card: {
+    backgroundColor: '#fff', borderRadius: 16, padding: 24,
+    shadowColor: '#000', shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.08, shadowRadius: 8, elevation: 3,
+  },
+  heading: { fontSize: 18, fontWeight: '600', color: '#111827', marginBottom: 20 },
+  label: { fontSize: 13, fontWeight: '500', color: '#374151', marginBottom: 6 },
+  input: {
+    borderWidth: 1, borderColor: '#d1d5db', borderRadius: 10,
+    padding: 12, fontSize: 15, color: '#111827', marginBottom: 16, backgroundColor: '#fff',
+  },
+  button: {
+    backgroundColor: '#4f46e5', borderRadius: 10, padding: 14,
+    alignItems: 'center', marginTop: 4, marginBottom: 16,
+  },
+  buttonDisabled: { opacity: 0.6 },
+  buttonText: { color: '#fff', fontSize: 15, fontWeight: '600' },
+  switchText: { textAlign: 'center', color: '#4f46e5', fontSize: 14 },
+});

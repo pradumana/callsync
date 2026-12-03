@@ -1,0 +1,165 @@
+import ExcelJS from 'exceljs';
+import csv from 'csv-parser';
+import { Readable } from 'stream';
+import { ContactRow } from '../types';
+
+/**
+ * Parse an Excel (.xlsx / .xls) or CSV buffer into contact rows.
+ * Columns are matched case-insensitively. Accepts:
+ *   Name / Phone (or Phone Number) / Remarks (optional)
+ */
+export async function parseContactFile(
+  buffer: Buffer,
+  mimetype: string,
+  originalname: string
+): Promise<ContactRow[]> {
+  const ext = originalname.split('.').pop()?.toLowerCase();
+
+  if (ext === 'csv' || mimetype === 'text/csv') {
+    return parseCSV(buffer);
+  }
+  return parseExcel(buffer);
+}
+
+async function parseExcel(buffer: Buffer): Promise<ContactRow[]> {
+  const workbook = new ExcelJS.Workbook();
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  await workbook.xlsx.load(buffer as any);
+
+  const sheet = workbook.worksheets[0];
+  if (!sheet) throw new Error('No worksheet found in the uploaded file');
+
+  const rows: ContactRow[] = [];
+  let headers: string[] = [];
+
+  sheet.eachRow((row, rowNumber) => {
+    const values = row.values as (string | null | undefined)[];
+    // ExcelJS row.values is 1-indexed (index 0 is null)
+    const cells = values.slice(1).map((v) => (v == null ? '' : String(v).trim()));
+
+    if (rowNumber === 1) {
+      headers = cells.map((h) => h.toLowerCase());
+      return;
+    }
+
+    if (cells.every((c) => c === '')) return; // skip empty rows
+
+    const nameIdx = headers.findIndex((h) => h.includes('name'));
+    const phoneIdx = headers.findIndex(
+      (h) => h.includes('phone') || h.includes('mobile') || h.includes('number')
+    );
+    const remarksIdx = headers.findIndex((h) => h.includes('remark') || h.includes('note'));
+
+    if (nameIdx === -1 || phoneIdx === -1) {
+      throw new Error(
+        'Could not find Name and Phone columns. ' +
+          'Please ensure your file has columns named "Name" and "Phone".'
+      );
+    }
+
+    rows.push({
+      name: cells[nameIdx] || '',
+      phone: cells[phoneIdx] || '',
+      remarks: remarksIdx >= 0 ? cells[remarksIdx] || '' : '',
+    });
+  });
+
+  return rows.filter((r) => r.name || r.phone);
+}
+
+function parseCSV(buffer: Buffer): Promise<ContactRow[]> {
+  return new Promise((resolve, reject) => {
+    const rows: ContactRow[] = [];
+    const stream = Readable.from(buffer.toString('utf8'));
+
+    stream
+      .pipe(csv())
+      .on('data', (data: Record<string, string>) => {
+        const keys = Object.keys(data).map((k) => k.toLowerCase().trim());
+        const original = Object.keys(data);
+
+        const getVal = (matcher: (k: string) => boolean): string => {
+          const idx = keys.findIndex(matcher);
+          return idx >= 0 ? (data[original[idx]] || '').trim() : '';
+        };
+
+        rows.push({
+          name: getVal((k) => k.includes('name')),
+          phone: getVal((k) => k.includes('phone') || k.includes('mobile') || k.includes('number')),
+          remarks: getVal((k) => k.includes('remark') || k.includes('note')),
+        });
+      })
+      .on('end', () => resolve(rows.filter((r) => r.name || r.phone)))
+      .on('error', reject);
+  });
+}
+
+/**
+ * Build an Excel workbook for a campaign download.
+ * Columns: Name | Phone | Remarks | Remarks2 | Remarks3 | ...
+ */
+export async function buildCampaignExcel(contacts: ExportContact[]): Promise<Buffer> {
+  const workbook = new ExcelJS.Workbook();
+  const sheet = workbook.addWorksheet('Contacts');
+
+  // Determine max attempts across all contacts
+  const maxAttempts = contacts.reduce((max, c) => Math.max(max, c.attempts.length), 0);
+
+  // Header row
+  const headers: string[] = ['Name', 'Phone', 'Remarks'];
+  for (let i = 1; i <= maxAttempts; i++) {
+    headers.push(`Remarks${i + 1}`);
+  }
+
+  sheet.addRow(headers);
+
+  // Style header
+  const headerRow = sheet.getRow(1);
+  headerRow.font = { bold: true };
+  headerRow.fill = {
+    type: 'pattern',
+    pattern: 'solid',
+    fgColor: { argb: 'FFE0E7FF' },
+  };
+  headerRow.commit();
+
+  // Data rows — sorted by sort_order
+  const sorted = [...contacts].sort((a, b) => a.sort_order - b.sort_order);
+
+  for (const contact of sorted) {
+    const row: (string | number | null)[] = [
+      contact.name,
+      contact.phone_number,
+      contact.original_remarks || '',
+    ];
+
+    // Fill attempt remarks in order
+    for (let i = 0; i < maxAttempts; i++) {
+      const attempt = contact.attempts.find((a) => a.attempt_number === i + 1);
+      row.push(attempt?.remarks || '');
+    }
+
+    sheet.addRow(row);
+  }
+
+  // Auto-width columns
+  sheet.columns.forEach((col) => {
+    let maxLen = 10;
+    col.eachCell?.({ includeEmpty: true }, (cell) => {
+      const len = cell.value ? String(cell.value).length : 0;
+      if (len > maxLen) maxLen = len;
+    });
+    col.width = Math.min(maxLen + 2, 60);
+  });
+
+  const arrayBuffer = await workbook.xlsx.writeBuffer();
+  return Buffer.from(arrayBuffer);
+}
+
+export interface ExportContact {
+  name: string;
+  phone_number: string;
+  original_remarks: string | null;
+  sort_order: number;
+  attempts: Array<{ attempt_number: number; remarks: string | null }>;
+}

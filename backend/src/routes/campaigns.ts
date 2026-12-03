@@ -1,0 +1,192 @@
+import { Router, Response } from 'express';
+import multer from 'multer';
+import { supabaseAdmin } from '../lib/supabase';
+import { requireAuth, AuthRequest } from '../middleware/auth';
+import { parseContactFile, buildCampaignExcel, ExportContact } from '../services/excelService';
+import { Contact, CallAttempt } from '../types';
+
+const router = Router();
+const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024 } });
+
+// ─── List campaigns ───────────────────────────────────────────────────────────
+router.get('/', requireAuth, async (req: AuthRequest, res: Response): Promise<void> => {
+  const { data, error } = await supabaseAdmin
+    .from('campaigns')
+    .select('*, contacts(count)')
+    .eq('user_id', req.userId!)
+    .order('created_at', { ascending: false });
+
+  if (error) { res.status(500).json({ error: error.message }); return; }
+  res.json(data);
+});
+
+// ─── Get single campaign ──────────────────────────────────────────────────────
+router.get('/:id', requireAuth, async (req: AuthRequest, res: Response): Promise<void> => {
+  const { data, error } = await supabaseAdmin
+    .from('campaigns')
+    .select('*')
+    .eq('id', req.params.id)
+    .eq('user_id', req.userId!)
+    .single();
+
+  if (error || !data) { res.status(404).json({ error: 'Campaign not found' }); return; }
+  res.json(data);
+});
+
+// ─── Preview file (parse without saving) ─────────────────────────────────────
+router.post(
+  '/preview',
+  requireAuth,
+  upload.single('file'),
+  async (req: AuthRequest, res: Response): Promise<void> => {
+    if (!req.file) { res.status(400).json({ error: 'No file uploaded' }); return; }
+    try {
+      const rows = await parseContactFile(
+        req.file.buffer,
+        req.file.mimetype,
+        req.file.originalname
+      );
+      res.json({ rows, count: rows.length });
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Parse error';
+      res.status(400).json({ error: msg });
+    }
+  }
+);
+
+// ─── Upload + create campaign ─────────────────────────────────────────────────
+router.post(
+  '/upload',
+  requireAuth,
+  upload.single('file'),
+  async (req: AuthRequest, res: Response): Promise<void> => {
+    if (!req.file) { res.status(400).json({ error: 'No file uploaded' }); return; }
+    const { campaign_name } = req.body as { campaign_name?: string };
+    if (!campaign_name?.trim()) {
+      res.status(400).json({ error: 'campaign_name is required' });
+      return;
+    }
+
+    try {
+      const rows = await parseContactFile(
+        req.file.buffer,
+        req.file.mimetype,
+        req.file.originalname
+      );
+
+      if (rows.length === 0) {
+        res.status(400).json({ error: 'No valid contacts found in the file' });
+        return;
+      }
+
+      // Create campaign
+      const { data: campaign, error: campErr } = await supabaseAdmin
+        .from('campaigns')
+        .insert({ user_id: req.userId!, campaign_name: campaign_name.trim() })
+        .select()
+        .single();
+
+      if (campErr || !campaign) {
+        res.status(500).json({ error: campErr?.message || 'Failed to create campaign' });
+        return;
+      }
+
+      // Insert contacts
+      const contactInserts = rows.map((r, idx) => ({
+        campaign_id: campaign.id,
+        name: r.name,
+        phone_number: r.phone,
+        original_remarks: r.remarks || null,
+        status: 'pending',
+        sort_order: idx,
+      }));
+
+      const { error: contactErr } = await supabaseAdmin
+        .from('contacts')
+        .insert(contactInserts);
+
+      if (contactErr) {
+        // Rollback campaign
+        await supabaseAdmin.from('campaigns').delete().eq('id', campaign.id);
+        res.status(500).json({ error: contactErr.message });
+        return;
+      }
+
+      res.status(201).json({ campaign, contact_count: rows.length });
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Upload error';
+      res.status(400).json({ error: msg });
+    }
+  }
+);
+
+// ─── Delete campaign ──────────────────────────────────────────────────────────
+router.delete('/:id', requireAuth, async (req: AuthRequest, res: Response): Promise<void> => {
+  const { error } = await supabaseAdmin
+    .from('campaigns')
+    .delete()
+    .eq('id', req.params.id)
+    .eq('user_id', req.userId!);
+
+  if (error) { res.status(500).json({ error: error.message }); return; }
+  res.json({ success: true });
+});
+
+// ─── Download Excel ────────────────────────────────────────────────────────────
+router.get('/:id/download', requireAuth, async (req: AuthRequest, res: Response): Promise<void> => {
+  // Verify ownership
+  const { data: campaign, error: campErr } = await supabaseAdmin
+    .from('campaigns')
+    .select('*')
+    .eq('id', req.params.id)
+    .eq('user_id', req.userId!)
+    .single();
+
+  if (campErr || !campaign) { res.status(404).json({ error: 'Campaign not found' }); return; }
+
+  // Fetch contacts
+  const { data: contacts, error: conErr } = await supabaseAdmin
+    .from('contacts')
+    .select('id, name, phone_number, original_remarks, sort_order')
+    .eq('campaign_id', req.params.id)
+    .order('sort_order', { ascending: true });
+
+  if (conErr || !contacts) { res.status(500).json({ error: conErr?.message }); return; }
+
+  // Fetch all call attempts for this campaign's contacts
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const contactIds = (contacts as any[]).map((c) => c.id as string);
+  let attempts: Pick<CallAttempt, 'contact_id' | 'attempt_number' | 'remarks'>[] = [];
+
+  if (contactIds.length > 0) {
+    const { data: att, error: attErr } = await supabaseAdmin
+      .from('call_attempts')
+      .select('contact_id, attempt_number, remarks')
+      .in('contact_id', contactIds)
+      .order('attempt_number', { ascending: true });
+
+    if (attErr) { res.status(500).json({ error: attErr.message }); return; }
+    attempts = att || [];
+  }
+
+  // Build export contacts
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const exportContacts: ExportContact[] = (contacts as any[]).map((c) => ({
+    name: c.name as string,
+    phone_number: c.phone_number as string,
+    original_remarks: c.original_remarks as string | null,
+    sort_order: c.sort_order as number,
+    attempts: attempts
+      .filter((a) => a.contact_id === c.id)
+      .map((a) => ({ attempt_number: a.attempt_number, remarks: a.remarks })),
+  }));
+
+  const buffer = await buildCampaignExcel(exportContacts);
+
+  const filename = `${campaign.campaign_name.replace(/[^a-z0-9]/gi, '_')}_export.xlsx`;
+  res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+  res.send(buffer);
+});
+
+export default router;

@@ -1,0 +1,24 @@
+# Dependencies
+**/node_modules/
+
+# Build output
+**/dist/
+**/.expo/
+**/android/
+**/ios/
+
+# Environment files — NEVER commit these
+**/.env
+**/.env.local
+**/.env.production
+
+# Logs
+**/*.log
+**/npm-debug.log*
+
+# macOS
+.DS_Store
+**/.DS_Store
+
+# TypeScript cache
+*.tsbuildinfo

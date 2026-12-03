@@ -1,0 +1,189 @@
+import React, { useEffect, useState, useCallback } from 'react';
+import {
+  View, Text, FlatList, TouchableOpacity, StyleSheet,
+  RefreshControl, ActivityIndicator, Alert,
+} from 'react-native';
+import { NativeStackScreenProps } from '@react-navigation/native-stack';
+import { RootStackParamList } from '../navigation';
+import api from '../lib/api';
+import { useAuth } from '../contexts/AuthContext';
+import { Campaign, Contact } from '../types';
+import { formatDistanceToNow } from 'date-fns';
+
+type Props = NativeStackScreenProps<RootStackParamList, 'Dashboard'>;
+
+interface PendingRecall extends Contact {
+  campaigns: { campaign_name: string };
+}
+
+export default function DashboardScreen({ navigation }: Props) {
+  const { user, signOut } = useAuth();
+  const [campaigns, setCampaigns] = useState<Campaign[]>([]);
+  const [recalls, setRecalls] = useState<PendingRecall[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+
+  const fetchData = useCallback(async () => {
+    try {
+      const [campRes, recallRes] = await Promise.all([
+        api.get('/api/campaigns'),
+        api.get('/api/call-attempts/pending-recalls'),
+      ]);
+      setCampaigns(campRes.data);
+      setRecalls(recallRes.data);
+    } catch {
+      Alert.alert('Error', 'Failed to load data. Check your network and API URL.');
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    fetchData();
+    navigation.setOptions({
+      headerRight: () => (
+        <TouchableOpacity onPress={handleSignOut} style={{ marginRight: 4 }}>
+          <Text style={{ color: '#fff', fontSize: 14 }}>Sign out</Text>
+        </TouchableOpacity>
+      ),
+    });
+  }, [fetchData]);
+
+  const handleSignOut = async () => {
+    try { await signOut(); } catch { /* ignore */ }
+  };
+
+  const onRefresh = () => {
+    setRefreshing(true);
+    fetchData();
+  };
+
+  if (loading) {
+    return (
+      <View style={styles.center}>
+        <ActivityIndicator size="large" color="#4f46e5" />
+      </View>
+    );
+  }
+
+  return (
+    <FlatList
+      style={styles.container}
+      refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
+      ListHeaderComponent={
+        <View>
+          {/* User greeting */}
+          <View style={styles.header}>
+            <Text style={styles.greeting}>Hello 👋</Text>
+            <Text style={styles.email}>{user?.email}</Text>
+          </View>
+
+          {/* Pending recalls */}
+          {recalls.length > 0 && (
+            <View style={styles.section}>
+              <Text style={styles.sectionTitle}>⏰ Pending Recalls ({recalls.length})</Text>
+              {recalls.map((r) => (
+                <TouchableOpacity
+                  key={r.id}
+                  style={styles.recallCard}
+                  onPress={() =>
+                    navigation.navigate('Campaign', {
+                      campaignId: r.campaign_id,
+                      campaignName: r.campaigns?.campaign_name || 'Campaign',
+                    })
+                  }
+                >
+                  <Text style={styles.recallName}>{r.name}</Text>
+                  <Text style={styles.recallMeta}>
+                    {r.phone_number} · {r.campaigns?.campaign_name}
+                  </Text>
+                  <Text style={styles.recallTime}>
+                    {r.follow_up_at
+                      ? formatDistanceToNow(new Date(r.follow_up_at), { addSuffix: true })
+                      : '—'}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+          )}
+
+          {/* Campaigns header */}
+          <View style={styles.section}>
+            <Text style={styles.sectionTitle}>📋 Campaigns</Text>
+          </View>
+        </View>
+      }
+      data={campaigns}
+      keyExtractor={(item) => item.id}
+      contentContainerStyle={{ paddingBottom: 32 }}
+      renderItem={({ item }) => (
+        <TouchableOpacity
+          style={styles.campaignCard}
+          onPress={() =>
+            navigation.navigate('Campaign', {
+              campaignId: item.id,
+              campaignName: item.campaign_name,
+            })
+          }
+        >
+          <View style={styles.campaignInfo}>
+            <View style={styles.campaignIcon}>
+              <Text style={{ fontSize: 20 }}>📁</Text>
+            </View>
+            <View style={styles.campaignText}>
+              <Text style={styles.campaignName}>{item.campaign_name}</Text>
+              <Text style={styles.campaignMeta}>
+                Created {formatDistanceToNow(new Date(item.created_at), { addSuffix: true })}
+              </Text>
+            </View>
+          </View>
+          <Text style={styles.arrow}>›</Text>
+        </TouchableOpacity>
+      )}
+      ListEmptyComponent={
+        <View style={styles.empty}>
+          <Text style={styles.emptyText}>No campaigns yet.</Text>
+          <Text style={styles.emptySubText}>Upload a contact list from the web app to get started.</Text>
+        </View>
+      }
+    />
+  );
+}
+
+const styles = StyleSheet.create({
+  container: { flex: 1, backgroundColor: '#f8fafc' },
+  center: { flex: 1, justifyContent: 'center', alignItems: 'center' },
+  header: { padding: 20, paddingBottom: 8 },
+  greeting: { fontSize: 22, fontWeight: '700', color: '#111827' },
+  email: { fontSize: 13, color: '#6b7280', marginTop: 2 },
+  section: { paddingHorizontal: 20, paddingTop: 20, paddingBottom: 8 },
+  sectionTitle: { fontSize: 15, fontWeight: '600', color: '#374151' },
+  recallCard: {
+    marginHorizontal: 20, marginBottom: 8,
+    backgroundColor: '#fff7ed', borderRadius: 12, padding: 14,
+    borderWidth: 1, borderColor: '#fed7aa',
+  },
+  recallName: { fontSize: 15, fontWeight: '600', color: '#111827' },
+  recallMeta: { fontSize: 13, color: '#6b7280', marginTop: 2 },
+  recallTime: { fontSize: 13, color: '#c2410c', marginTop: 4, fontWeight: '500' },
+  campaignCard: {
+    marginHorizontal: 20, marginBottom: 10,
+    backgroundColor: '#fff', borderRadius: 14, padding: 16,
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+    shadowColor: '#000', shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.06, shadowRadius: 4, elevation: 2,
+  },
+  campaignInfo: { flexDirection: 'row', alignItems: 'center', gap: 12, flex: 1 },
+  campaignIcon: {
+    width: 44, height: 44, borderRadius: 12,
+    backgroundColor: '#eef2ff', justifyContent: 'center', alignItems: 'center',
+  },
+  campaignText: { flex: 1 },
+  campaignName: { fontSize: 15, fontWeight: '600', color: '#111827' },
+  campaignMeta: { fontSize: 13, color: '#6b7280', marginTop: 2 },
+  arrow: { fontSize: 24, color: '#d1d5db' },
+  empty: { alignItems: 'center', paddingVertical: 48, paddingHorizontal: 32 },
+  emptyText: { fontSize: 16, fontWeight: '600', color: '#374151', textAlign: 'center' },
+  emptySubText: { fontSize: 14, color: '#6b7280', marginTop: 8, textAlign: 'center' },
+});
