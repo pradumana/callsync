@@ -215,7 +215,7 @@ router.get('/pending-recalls', requireAuth, async (req: AuthRequest, res: Respon
     `)
     .eq('campaigns.user_id', req.userId!)
     .not('follow_up_at', 'is', null)
-    .in('status', ['pending', 'called'])
+    .in('status', ['pending', 'called', 'in_progress'])
     .order('follow_up_at', { ascending: true });
 
   if (error) { res.status(500).json({ error: error.message }); return; }

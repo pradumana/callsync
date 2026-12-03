@@ -4,6 +4,7 @@ import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { useAuth } from '../contexts/AuthContext';
 import { ActivityIndicator, View } from 'react-native';
 import { navigationRef } from './navigationRef';
+import { fontFamily } from '../theme/fonts';
 
 import LoginScreen from '../screens/LoginScreen';
 import DashboardScreen from '../screens/DashboardScreen';
@@ -19,7 +20,7 @@ export type RootStackParamList = {
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
 
-export default function Navigation({ onReady }: { onReady?: () => void }) {
+export default function Navigation() {
   const { user, loading } = useAuth();
 
   if (loading) {
@@ -33,13 +34,12 @@ export default function Navigation({ onReady }: { onReady?: () => void }) {
   return (
     <NavigationContainer
       ref={navigationRef}
-      onReady={() => onReady?.()}
     >
       <Stack.Navigator
         screenOptions={{
           headerStyle: { backgroundColor: '#4f46e5' },
           headerTintColor: '#fff',
-          headerTitleStyle: { fontWeight: '600' },
+          headerTitleStyle: { fontFamily: fontFamily.semibold },
         }}
       >
         {!user ? (

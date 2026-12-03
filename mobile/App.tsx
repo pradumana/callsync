@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect } from 'react';
 import { StatusBar } from 'expo-status-bar';
 import { View, ActivityIndicator } from 'react-native';
 import {
@@ -21,16 +21,14 @@ export default function App() {
     Inter_600SemiBold,
     Inter_700Bold,
   });
-  const [navReady, setNavReady] = useState(false);
 
-  // Register for push once on mount. The token isn't sent anywhere yet —
-  // registration primes permissions so locally-scheduled recall reminders
-  // can be shown.
+  // Register for push once on mount.  The token isn't sent to the backend yet —
+  // registration primes permissions so locally-scheduled recall reminders work.
   useEffect(() => {
     registerForPushNotifications();
   }, []);
 
-  // Tapping a notification opens the app on the Dashboard.
+  // Tapping a notification opens the app to the Dashboard.
   useEffect(() => {
     const sub = Notifications.addNotificationResponseReceivedListener(() => {
       if (navigationRef.isReady()) {
@@ -40,8 +38,8 @@ export default function App() {
     return () => sub.remove();
   }, []);
 
-  // Hide the splash state until fonts AND the navigator are ready.
-  if (!fontsLoaded || !navReady) {
+  // Block rendering until fonts are ready so text never flashes in system font.
+  if (!fontsLoaded) {
     return (
       <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: '#4f46e5' }}>
         <ActivityIndicator size="large" color="#fff" />
@@ -52,7 +50,7 @@ export default function App() {
   return (
     <AuthProvider>
       <StatusBar style="light" />
-      <Navigation onReady={() => setNavReady(true)} />
+      <Navigation />
     </AuthProvider>
   );
 }

@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback, useRef, useMemo } from 'react';
+import React, { useEffect, useState, useCallback, useMemo } from 'react';
 import {
   View, Text, FlatList, TouchableOpacity, StyleSheet,
   RefreshControl, ActivityIndicator, Alert,
@@ -45,6 +45,10 @@ export default function DashboardScreen({ navigation }: Props) {
     }
   }, []);
 
+  const handleSignOut = async () => {
+    try { await signOut(); } catch { /* ignore */ }
+  };
+
   useEffect(() => {
     fetchData();
     navigation.setOptions({
@@ -70,17 +74,10 @@ export default function DashboardScreen({ navigation }: Props) {
   }, [fetchData]);
 
   // Keep the screen data fresh when the user returns to it after a call
-  const isFocusedRef = useRef(true);
   useEffect(() => {
-    const unsub = navigation.addListener('focus', () => {
-      if (isFocusedRef.current) fetchData();
-    });
+    const unsub = navigation.addListener('focus', () => fetchData());
     return unsub;
   }, [navigation, fetchData]);
-
-  const handleSignOut = async () => {
-    try { await signOut(); } catch { /* ignore */ }
-  };
 
   const onRefresh = () => {
     setRefreshing(true);
