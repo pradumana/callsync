@@ -32,12 +32,22 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Build signed AAB (local EAS build, no queue)
+      - name: Build signed AAB (production)
         env:
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
         run: npx eas-cli build -p android --profile production --local --non-interactive --output /tmp/app-release.aab
 
+      - name: Build signed APK (preview)
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+        run: npx eas-cli build -p android --profile preview --local --non-interactive --output /tmp/app-release.apk
+
       - uses: actions/upload-artifact@v4
         with:
-          name: app-release
+          name: app-release-aab
           path: /tmp/app-release.aab
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app-release-apk
+          path: /tmp/app-release.apk
