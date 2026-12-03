@@ -15,7 +15,27 @@ export default function UploadModal({ onClose, onSuccess }: Props) {
   const [preview, setPreview] = useState<ContactRow[]>([]);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+  const [downloadingTemplate, setDownloadingTemplate] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
+
+  const handleDownloadTemplate = async () => {
+    setDownloadingTemplate(true);
+    try {
+      const res = await api.get('/api/campaigns/template', { responseType: 'blob' });
+      const url = URL.createObjectURL(res.data);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'contact_list_template.xlsx';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } catch {
+      setError('Could not download the template. Please try again.');
+    } finally {
+      setDownloadingTemplate(false);
+    }
+  };
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const f = e.target.files?.[0];
@@ -118,6 +138,14 @@ export default function UploadModal({ onClose, onSuccess }: Props) {
                     onChange={handleFileChange}
                   />
                 </div>
+                <button
+                  type="button"
+                  onClick={handleDownloadTemplate}
+                  disabled={downloadingTemplate}
+                  className="text-sm text-primary-700 hover:text-primary-800 underline underline-offset-2 disabled:opacity-50"
+                >
+                  {downloadingTemplate ? 'Downloading…' : 'Download template (.xlsx)'}
+                </button>
               </div>
 
               {error && <p className="text-sm text-red-600">{error}</p>}

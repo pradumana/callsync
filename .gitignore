@@ -22,3 +22,6 @@
 
 # TypeScript cache
 *.tsbuildinfo
+
+mobile/.idea/
+mobile/nohup.out

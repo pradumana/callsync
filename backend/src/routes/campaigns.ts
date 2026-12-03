@@ -2,7 +2,7 @@ import { Router, Response } from 'express';
 import multer from 'multer';
 import { supabaseAdmin } from '../lib/supabase';
 import { requireAuth, AuthRequest } from '../middleware/auth';
-import { parseContactFile, buildCampaignExcel, ExportContact } from '../services/excelService';
+import { parseContactFile, buildCampaignExcel, buildTemplateExcel, ExportContact } from '../services/excelService';
 import { Contact, CallAttempt } from '../types';
 
 const router = Router();
@@ -18,6 +18,18 @@ router.get('/', requireAuth, async (req: AuthRequest, res: Response): Promise<vo
 
   if (error) { res.status(500).json({ error: error.message }); return; }
   res.json(data);
+});
+
+// ─── Download blank upload template (public, no auth) ─────────────────────────
+router.get('/template', async (_req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    const buffer = await buildTemplateExcel();
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', 'attachment; filename="contact_list_template.xlsx"');
+    res.send(buffer);
+  } catch {
+    res.status(500).json({ error: 'Failed to generate template' });
+  }
 });
 
 // ─── Get single campaign ──────────────────────────────────────────────────────

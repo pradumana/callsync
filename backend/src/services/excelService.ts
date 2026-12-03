@@ -160,6 +160,35 @@ export async function buildCampaignExcel(contacts: ExportContact[]): Promise<Buf
   return Buffer.from(arrayBuffer);
 }
 
+/**
+ * Build a blank contact-list template for uploads.
+ * Columns: Name | Phone | Remarks — with two example rows.
+ */
+export async function buildTemplateExcel(): Promise<Buffer> {
+  const workbook = new ExcelJS.Workbook();
+  const sheet = workbook.addWorksheet('Contacts');
+
+  sheet.addRow(['Name', 'Phone', 'Remarks']);
+  sheet.addRow(['John Doe', '+919876543210', 'Follow up on quote']);
+  sheet.addRow(['Jane Smith', '+919812345678', '']);
+
+  const headerRow = sheet.getRow(1);
+  headerRow.font = { bold: true };
+  headerRow.fill = {
+    type: 'pattern',
+    pattern: 'solid',
+    fgColor: { argb: 'FFE0E7FF' },
+  };
+  headerRow.commit();
+
+  sheet.getColumn(1).width = 24;
+  sheet.getColumn(2).width = 20;
+  sheet.getColumn(3).width = 40;
+
+  const arrayBuffer = await workbook.xlsx.writeBuffer();
+  return Buffer.from(arrayBuffer);
+}
+
 export interface ExportContact {
   name: string;
   phone_number: string;
