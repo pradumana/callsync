@@ -16,13 +16,13 @@ export interface WhatsAppMessageOptions {
 }
 
 /**
- * Strips everything except digits and a leading '+' so wa.me handles the rest.
+ * Strips everything except digits. wa.me deep links must NOT contain a
+ * leading '+' — `https://wa.me/+9198…` is invalid, so the plus is dropped.
  */
 function normalisePhone(raw: string): string {
-  // Remove spaces, dashes, parentheses, dots etc.
-  const digits = raw.replace(/[^\d+]/g, '');
-  // Drop any duplicate leading '+'
-  return digits.startsWith('+') ? digits : digits;
+  const digits = raw.replace(/\D/g, '');
+  // Drop insignificant leading zeros (some exports pad numbers)
+  return digits.replace(/^0+/, '');
 }
 
 /**

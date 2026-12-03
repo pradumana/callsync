@@ -34,7 +34,7 @@ create table if not exists contacts (
   phone_number     text not null,
   original_remarks text,
   status           text not null default 'pending'
-                     check (status in ('pending','called','completed','skipped')),
+                     check (status in ('pending','in_progress','called','completed','skipped')),
   follow_up_at     timestamptz,
   sort_order       integer not null default 0,
   created_at       timestamptz not null default now()
@@ -66,6 +66,7 @@ create policy "Users can manage contacts in their campaigns"
 create table if not exists call_attempts (
   id               uuid primary key default uuid_generate_v4(),
   contact_id       uuid not null references contacts(id) on delete cascade,
+  agent_id         uuid references auth.users(id) on delete set null,
   attempt_number   integer not null,
   outcome          text not null default 'no_answer'
                      check (outcome in ('connected','no_answer','busy','wrong_number','callback','completed')),
@@ -108,3 +109,20 @@ create policy "Users can manage call attempts for their contacts"
 -- alter publication supabase_realtime add table campaigns;
 -- alter publication supabase_realtime add table contacts;
 -- alter publication supabase_realtime add table call_attempts;
+
+-- =============================================================
+-- MIGRATION for EXISTING installations (run in Supabase SQL Editor)
+-- =============================================================
+-- These bring an already-deployed database up to the new schema.
+-- The backend works with or without them: it falls back gracefully
+-- when the agent_id column is missing, and enforces in_progress at
+-- the application level.
+--
+-- 1. Allow the 'in_progress' contact status (agent claim lock):
+--   alter table contacts drop constraint contacts_status_check;
+--   alter table contacts add constraint contacts_status_check
+--     check (status in ('pending','in_progress','called','completed','skipped'));
+--
+-- 2. Stamp call attempts with the agent who made the call:
+--   alter table call_attempts
+--     add column if not exists agent_id uuid references auth.users(id) on delete set null;

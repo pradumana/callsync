@@ -7,16 +7,18 @@ import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { RootStackParamList } from '../navigation';
 import api from '../lib/api';
 import { supabase } from '../lib/supabase';
+import { fontFamily } from '../theme/fonts';
 import { Contact } from '../types';
 import { formatDistanceToNow } from 'date-fns';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'Campaign'>;
 
 const STATUS_COLORS: Record<Contact['status'], { bg: string; text: string }> = {
-  pending:   { bg: '#fef9c3', text: '#854d0e' },
-  called:    { bg: '#dbeafe', text: '#1e40af' },
-  completed: { bg: '#dcfce7', text: '#166534' },
-  skipped:   { bg: '#f3f4f6', text: '#4b5563' },
+  pending:     { bg: '#fef9c3', text: '#854d0e' },
+  called:      { bg: '#dbeafe', text: '#1e40af' },
+  in_progress: { bg: '#f3e8ff', text: '#6b21a8' },
+  completed:   { bg: '#dcfce7', text: '#166534' },
+  skipped:     { bg: '#f3f4f6', text: '#4b5563' },
 };
 
 export default function CampaignScreen({ route, navigation }: Props) {
@@ -59,16 +61,17 @@ export default function CampaignScreen({ route, navigation }: Props) {
     try {
       const { data: sessionData } = await supabase.auth.getSession();
       const token = sessionData.session?.access_token;
-      const baseUrl = process.env.EXPO_PUBLIC_API_URL || 'http://10.0.2.2:4000';
-      const url = `${baseUrl}/api/campaigns/${campaignId}/download?token=${token ?? ''}`;
-      const supported = await Linking.canOpenURL(url);
-      if (supported) {
-        await Linking.openURL(url);
-      } else {
-        Alert.alert('Cannot Open', 'Your device cannot open this download link.');
+      if (!token) {
+        Alert.alert('Session Expired', 'Please sign in again, then retry the download.');
+        return;
       }
+      const baseUrl = process.env.EXPO_PUBLIC_API_URL || 'http://10.0.2.2:4000';
+      const url = `${baseUrl}/api/campaigns/${campaignId}/download?token=${encodeURIComponent(token)}`;
+      // canOpenURL on https is unreliable for Android package-visibility
+      // reasons; just try to open and catch the failure instead.
+      await Linking.openURL(url);
     } catch {
-      Alert.alert('Error', 'Failed to open download link.');
+      Alert.alert('Error', 'Failed to open download link. No browser found on this device.');
     }
   };
 
@@ -76,6 +79,7 @@ export default function CampaignScreen({ route, navigation }: Props) {
     all: contacts.length,
     pending: contacts.filter((c) => c.status === 'pending').length,
     called: contacts.filter((c) => c.status === 'called').length,
+    in_progress: contacts.filter((c) => c.status === 'in_progress').length,
     completed: contacts.filter((c) => c.status === 'completed').length,
     skipped: contacts.filter((c) => c.status === 'skipped').length,
   };
@@ -134,14 +138,14 @@ export default function CampaignScreen({ route, navigation }: Props) {
 
       {/* Filter pills */}
       <View style={styles.filterRow}>
-        {(['all', 'pending', 'called', 'completed', 'skipped'] as const).map((f) => (
+        {(['all', 'pending', 'in_progress', 'called', 'completed', 'skipped'] as const).map((f) => (
           <TouchableOpacity
             key={f}
             onPress={() => setFilter(f)}
             style={[styles.filterPill, filter === f && styles.filterPillActive]}
           >
             <Text style={[styles.filterPillText, filter === f && styles.filterPillTextActive]}>
-              {f} ({counts[f]})
+              {f === 'in_progress' ? 'in progress' : f} ({counts[f]})
             </Text>
           </TouchableOpacity>
         ))}
@@ -203,27 +207,27 @@ const styles = StyleSheet.create({
     shadowColor: '#4f46e5', shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.3, shadowRadius: 8, elevation: 6,
   },
-  startBtnText: { color: '#fff', fontSize: 18, fontWeight: '700' },
+  startBtnText: { color: '#fff', fontSize: 18, fontFamily: fontFamily.bold },
   downloadBtn: {
     backgroundColor: '#fff', borderRadius: 14, padding: 18,
     alignItems: 'center', justifyContent: 'center',
     borderWidth: 1.5, borderColor: '#4f46e5', minWidth: 80,
   },
-  downloadBtnText: { color: '#4f46e5', fontSize: 14, fontWeight: '700' },
+  downloadBtnText: { color: '#4f46e5', fontSize: 14, fontFamily: fontFamily.bold },
   progressSection: { marginHorizontal: 16, marginBottom: 12, backgroundColor: '#fff', borderRadius: 14, padding: 16 },
   progressHeader: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 8 },
-  progressLabel: { fontSize: 14, fontWeight: '500', color: '#374151' },
-  progressPct: { fontSize: 14, fontWeight: '700', color: '#4f46e5' },
+  progressLabel: { fontSize: 14, fontFamily: fontFamily.medium, color: '#374151' },
+  progressPct: { fontSize: 14, fontFamily: fontFamily.bold, color: '#4f46e5' },
   progressTrack: { height: 8, backgroundColor: '#e5e7eb', borderRadius: 4, overflow: 'hidden', marginBottom: 12 },
   progressFill: { height: 8, backgroundColor: '#4f46e5', borderRadius: 4 },
   stats: { flexDirection: 'row', justifyContent: 'space-around' },
   stat: { alignItems: 'center' },
-  statNum: { fontSize: 20, fontWeight: '700' },
+  statNum: { fontSize: 20, fontFamily: fontFamily.bold },
   statLabel: { fontSize: 11, color: '#6b7280', marginTop: 2 },
   filterRow: { flexDirection: 'row', paddingHorizontal: 12, marginBottom: 8, flexWrap: 'wrap', gap: 6 },
   filterPill: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 20, backgroundColor: '#e5e7eb' },
   filterPillActive: { backgroundColor: '#4f46e5' },
-  filterPillText: { fontSize: 12, color: '#374151', fontWeight: '500' },
+  filterPillText: { fontSize: 12, color: '#374151', fontFamily: fontFamily.medium },
   filterPillTextActive: { color: '#fff' },
   contactCard: {
     marginHorizontal: 16, marginBottom: 8,
@@ -233,12 +237,12 @@ const styles = StyleSheet.create({
   },
   contactRow: { flexDirection: 'row', gap: 12 },
   contactInfo: { flex: 1 },
-  contactName: { fontSize: 15, fontWeight: '600', color: '#111827' },
+  contactName: { fontSize: 15, fontFamily: fontFamily.semibold, color: '#111827' },
   contactPhone: { fontSize: 13, color: '#6b7280', marginTop: 2, fontFamily: 'monospace' },
   contactRemarks: { fontSize: 12, color: '#9ca3af', marginTop: 4 },
   contactRight: { alignItems: 'flex-end', gap: 4 },
   statusBadge: { paddingHorizontal: 8, paddingVertical: 3, borderRadius: 6 },
-  statusText: { fontSize: 11, fontWeight: '600' },
+  statusText: { fontSize: 11, fontFamily: fontFamily.semibold },
   attemptsText: { fontSize: 11, color: '#6b7280' },
   followUpText: { fontSize: 11, color: '#c2410c' },
   empty: { alignItems: 'center', paddingVertical: 32 },

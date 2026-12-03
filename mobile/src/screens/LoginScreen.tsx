@@ -1,13 +1,17 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import {
   View, Text, TextInput, TouchableOpacity, StyleSheet,
   KeyboardAvoidingView, Platform, ScrollView, ActivityIndicator, Alert,
 } from 'react-native';
 import { useAuth } from '../contexts/AuthContext';
 import { supabase } from '../lib/supabase';
+import { fontFamily } from '../theme/fonts';
+import { useColors, ColorTokens } from '../theme/colors';
 
 export default function LoginScreen() {
   const { signIn, signUp } = useAuth();
+  const colors = useColors();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
   const [mode, setMode] = useState<'login' | 'register'>('login');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -76,6 +80,7 @@ export default function LoginScreen() {
             value={email}
             onChangeText={setEmail}
             placeholder="you@example.com"
+            placeholderTextColor={colors.subtext}
             keyboardType="email-address"
             autoCapitalize="none"
             autoCorrect={false}
@@ -87,6 +92,7 @@ export default function LoginScreen() {
             value={password}
             onChangeText={setPassword}
             placeholder="••••••••"
+            placeholderTextColor={colors.subtext}
             secureTextEntry
           />
 
@@ -115,33 +121,33 @@ export default function LoginScreen() {
   );
 }
 
-const styles = StyleSheet.create({
-  flex: { flex: 1, backgroundColor: '#f8fafc' },
+const makeStyles = (colors: ColorTokens) => StyleSheet.create({
+  flex: { flex: 1, backgroundColor: colors.background },
   container: { flexGrow: 1, justifyContent: 'center', padding: 24 },
   logo: { alignItems: 'center', marginBottom: 32 },
   logoBox: {
     width: 64, height: 64, borderRadius: 16,
-    backgroundColor: '#4f46e5', justifyContent: 'center', alignItems: 'center', marginBottom: 12,
+    backgroundColor: colors.primary, justifyContent: 'center', alignItems: 'center', marginBottom: 12,
   },
   logoIcon: { fontSize: 28 },
-  title: { fontSize: 28, fontWeight: '700', color: '#111827' },
-  subtitle: { fontSize: 14, color: '#6b7280', marginTop: 4 },
+  title: { fontSize: 28, fontFamily: fontFamily.bold, color: colors.text },
+  subtitle: { fontSize: 14, color: colors.subtext, marginTop: 4 },
   card: {
-    backgroundColor: '#fff', borderRadius: 16, padding: 24,
+    backgroundColor: colors.card, borderRadius: 16, padding: 24,
     shadowColor: '#000', shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.08, shadowRadius: 8, elevation: 3,
   },
-  heading: { fontSize: 18, fontWeight: '600', color: '#111827', marginBottom: 20 },
-  label: { fontSize: 13, fontWeight: '500', color: '#374151', marginBottom: 6 },
+  heading: { fontSize: 18, fontFamily: fontFamily.semibold, color: colors.text, marginBottom: 20 },
+  label: { fontSize: 13, fontFamily: fontFamily.medium, color: colors.subtext, marginBottom: 6 },
   input: {
-    borderWidth: 1, borderColor: '#d1d5db', borderRadius: 10,
-    padding: 12, fontSize: 15, color: '#111827', marginBottom: 16, backgroundColor: '#fff',
+    borderWidth: 1, borderColor: colors.border, borderRadius: 10,
+    padding: 12, fontSize: 15, color: colors.text, marginBottom: 16, backgroundColor: colors.background,
   },
   button: {
-    backgroundColor: '#4f46e5', borderRadius: 10, padding: 14,
+    backgroundColor: colors.primary, borderRadius: 10, padding: 14,
     alignItems: 'center', marginTop: 4, marginBottom: 16,
   },
   buttonDisabled: { opacity: 0.6 },
-  buttonText: { color: '#fff', fontSize: 15, fontWeight: '600' },
-  switchText: { textAlign: 'center', color: '#4f46e5', fontSize: 14 },
+  buttonText: { color: '#fff', fontSize: 15, fontFamily: fontFamily.semibold },
+  switchText: { textAlign: 'center', color: colors.primary, fontSize: 14 },
 });

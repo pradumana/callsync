@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback, useRef } from 'react';
+import React, { useEffect, useState, useCallback, useRef, useMemo } from 'react';
 import {
   View, Text, FlatList, TouchableOpacity, StyleSheet,
   RefreshControl, ActivityIndicator, Alert,
@@ -10,6 +10,8 @@ import { supabase } from '../lib/supabase';
 import { useAuth } from '../contexts/AuthContext';
 import { Campaign, Contact } from '../types';
 import { formatDistanceToNow } from 'date-fns';
+import { fontFamily } from '../theme/fonts';
+import { useColors, ColorTokens } from '../theme/colors';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'Dashboard'>;
 
@@ -20,6 +22,8 @@ interface PendingRecall extends Contact {
 
 export default function DashboardScreen({ navigation }: Props) {
   const { user, signOut } = useAuth();
+  const colors = useColors();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
   const [campaigns, setCampaigns] = useState<Campaign[]>([]);
   const [recalls, setRecalls] = useState<PendingRecall[]>([]);
   const [loading, setLoading] = useState(true);
@@ -85,8 +89,8 @@ export default function DashboardScreen({ navigation }: Props) {
 
   if (loading) {
     return (
-      <View style={styles.center}>
-        <ActivityIndicator size="large" color="#4f46e5" />
+      <View style={[styles.center, { backgroundColor: colors.background }]}>
+        <ActivityIndicator size="large" color={colors.primary} />
       </View>
     );
   }
@@ -180,29 +184,29 @@ export default function DashboardScreen({ navigation }: Props) {
   );
 }
 
-const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#f8fafc' },
+const makeStyles = (colors: ColorTokens) => StyleSheet.create({
+  container: { flex: 1, backgroundColor: colors.background },
   center: { flex: 1, justifyContent: 'center', alignItems: 'center' },
   header: { padding: 20, paddingBottom: 8 },
-  greeting: { fontSize: 22, fontWeight: '700', color: '#111827' },
-  email: { fontSize: 13, color: '#6b7280', marginTop: 2 },
+  greeting: { fontSize: 22, fontFamily: fontFamily.bold, color: colors.text },
+  email: { fontSize: 13, color: colors.subtext, marginTop: 2 },
   section: { paddingHorizontal: 20, paddingTop: 20, paddingBottom: 8 },
-  sectionTitle: { fontSize: 15, fontWeight: '600', color: '#374151' },
+  sectionTitle: { fontSize: 15, fontFamily: fontFamily.semibold, color: colors.subtext },
   recallCard: {
     marginHorizontal: 20, marginBottom: 8,
-    backgroundColor: '#fff7ed', borderRadius: 12, padding: 14,
-    borderWidth: 1, borderColor: '#fed7aa',
+    backgroundColor: colors.card, borderRadius: 12, padding: 14,
+    borderWidth: 1, borderColor: colors.border,
   },
   recallCardUpcoming: {
-    backgroundColor: '#f0fdfa', borderColor: '#ccfbf1',
+    borderColor: colors.border,
   },
-  recallName: { fontSize: 15, fontWeight: '600', color: '#111827' },
-  recallMeta: { fontSize: 13, color: '#6b7280', marginTop: 2 },
-  recallTime: { fontSize: 13, color: '#c2410c', marginTop: 4, fontWeight: '500' },
+  recallName: { fontSize: 15, fontFamily: fontFamily.semibold, color: colors.text },
+  recallMeta: { fontSize: 13, color: colors.subtext, marginTop: 2 },
+  recallTime: { fontSize: 13, color: '#c2410c', marginTop: 4, fontFamily: fontFamily.medium },
   recallTimeUpcoming: { color: '#0f766e' },
   campaignCard: {
     marginHorizontal: 20, marginBottom: 10,
-    backgroundColor: '#fff', borderRadius: 14, padding: 16,
+    backgroundColor: colors.card, borderRadius: 14, padding: 16,
     flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
     shadowColor: '#000', shadowOffset: { width: 0, height: 1 },
     shadowOpacity: 0.06, shadowRadius: 4, elevation: 2,
@@ -213,10 +217,10 @@ const styles = StyleSheet.create({
     backgroundColor: '#eef2ff', justifyContent: 'center', alignItems: 'center',
   },
   campaignText: { flex: 1 },
-  campaignName: { fontSize: 15, fontWeight: '600', color: '#111827' },
-  campaignMeta: { fontSize: 13, color: '#6b7280', marginTop: 2 },
-  arrow: { fontSize: 24, color: '#d1d5db' },
+  campaignName: { fontSize: 15, fontFamily: fontFamily.semibold, color: colors.text },
+  campaignMeta: { fontSize: 13, color: colors.subtext, marginTop: 2 },
+  arrow: { fontSize: 24, color: colors.border },
   empty: { alignItems: 'center', paddingVertical: 48, paddingHorizontal: 32 },
-  emptyText: { fontSize: 16, fontWeight: '600', color: '#374151', textAlign: 'center' },
-  emptySubText: { fontSize: 14, color: '#6b7280', marginTop: 8, textAlign: 'center' },
+  emptyText: { fontSize: 16, fontFamily: fontFamily.semibold, color: colors.text, textAlign: 'center' },
+  emptySubText: { fontSize: 14, color: colors.subtext, marginTop: 8, textAlign: 'center' },
 });

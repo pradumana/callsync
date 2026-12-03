@@ -1,4 +1,5 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import { fontFamily } from '../theme/fonts';
+import React, { useEffect, useState, useCallback, useRef } from 'react';
 import {
   View, Text, TouchableOpacity, StyleSheet, Linking, Alert,
   ScrollView, TextInput, Modal, Platform, ActivityIndicator,
@@ -8,13 +9,14 @@ import { RootStackParamList } from '../navigation';
 import api from '../lib/api';
 import { Contact, CallAttempt } from '../types';
 import { format, addMinutes, addHours, addDays } from 'date-fns';
+import { scheduleRecallNotification } from '../services/notifications';
 
 /** Outcomes that trigger the WhatsApp no-answer follow-up prompt */
 const WHATSAPP_TRIGGER_OUTCOMES: Array<CallAttempt['outcome']> = ['no_answer', 'busy'];
 
 type Props = NativeStackScreenProps<RootStackParamList, 'Calling'>;
 type Outcome = CallAttempt['outcome'];
-type Phase = 'loading' | 'ready' | 'logging' | 'done';
+type Phase = 'loading' | 'ready' | 'calling' | 'logging' | 'done' | 'error';
 
 const OUTCOMES: { value: Outcome; label: string; emoji: string }[] = [
   { value: 'connected',    label: 'Connected',         emoji: '✅' },
@@ -49,6 +51,51 @@ export default function CallingScreen({ route, navigation }: Props) {
   const [whatsappContact, setWhatsappContact] = useState<string | null>(null);
   const [showWhatsappModal, setShowWhatsappModal] = useState(false);
 
+  // Active-call timer
+  const [callSeconds, setCallSeconds] = useState(0);
+  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  const stopCallTimer = useCallback(() => {
+    if (timerRef.current) {
+      clearInterval(timerRef.current);
+      timerRef.current = null;
+    }
+  }, []);
+
+  const startCallTimer = useCallback(() => {
+    stopCallTimer();
+    setCallSeconds(0);
+    timerRef.current = setInterval(() => {
+      setCallSeconds((s) => s + 1);
+    }, 1000);
+  }, [stopCallTimer]);
+
+  // Never leave an interval running when the phase changes or on unmount
+  useEffect(() => {
+    if (phase !== 'calling') stopCallTimer();
+  }, [phase, stopCallTimer]);
+
+  useEffect(() => () => {
+    stopCallTimer();
+  }, [stopCallTimer]);
+
+  const formatMMSS = (secs: number) =>
+    `${String(Math.floor(secs / 60)).padStart(2, '0')}:${String(secs % 60).padStart(2, '0')}`;
+
+  const openDialer = useCallback(async (phone: string): Promise<boolean> => {
+    // Directly start the DIAL activity — do not use canOpenURL first:
+    // on Android 11+ resolveActivity() is restricted by package
+    // visibility unless the manifest declares <queries>, which made
+    // canOpenURL('tel:…') return false even on phones with a dialer.
+    // startActivity() is unaffected, so just try to open and catch.
+    try {
+      await Linking.openURL(`tel:${phone}`);
+      return true;
+    } catch {
+      return false;
+    }
+  }, []);
+
   const loadNextContact = useCallback(async () => {
     setPhase('loading');
     setOutcome('connected');
@@ -58,11 +105,19 @@ export default function CallingScreen({ route, navigation }: Props) {
     setRecallDate('');
 
     try {
-      const { data } = await api.get(`/api/contacts/campaign/${campaignId}/next`);
-      setContact(data);
-      setPhase('ready');
+      const { data, status } = await api.get(`/api/contacts/campaign/${campaignId}/next`, {
+        validateStatus: (s: number) => (s >= 200 && s < 300) || s === 404,
+      });
+      if (status === 404) {
+        setContact(null);
+        setPhase('done');
+      } else {
+        setContact(data);
+        setPhase('ready');
+      }
     } catch {
-      setPhase('done');
+      // Network/server failure is not "all done" — show a retry state
+      setPhase('error');
     }
   }, [campaignId]);
 
@@ -74,20 +129,44 @@ export default function CallingScreen({ route, navigation }: Props) {
     if (!contact) return;
     // Clean phone number and open dialer
     const phone = contact.phone_number.replace(/\s+/g, '').replace(/[^\d+]/g, '');
-    if (!phone) {
+    if (!phone || phone.replace(/\D/g, '').length < 7) {
       Alert.alert('Invalid Number', 'This contact has no valid phone number. Skip or mark it complete.');
       return;
     }
-    const url = `tel:${phone}`;
 
-    const supported = await Linking.canOpenURL(url);
-    if (!supported) {
-      Alert.alert('Cannot Open Dialer', 'Your device cannot open the phone dialer.');
+    const opened = await openDialer(phone);
+    if (!opened) {
+      // No dialer at all (some tablets/emulators): offer manual dial or logging.
+      Alert.alert(
+        'No Dialer Available',
+        `No phone dialer was found on this device.\n\nDial manually: ${phone}\n\nYou can also log the call without dialing.`,
+        [
+          { text: 'Log without calling', onPress: () => setPhase('logging') },
+          { text: 'OK', style: 'cancel' },
+        ]
+      );
       return;
     }
+    // Dialer opened — show the live call screen with a running timer
+    startCallTimer();
+    setPhase('calling');
+  };
 
-    await Linking.openURL(url);
-    // After returning from dialer, show logging form
+  /** Redial from the calling screen (keeps the session timer running). */
+  const handleRedial = async () => {
+    if (!contact) return;
+    const phone = contact.phone_number.replace(/\s+/g, '').replace(/[^\d+]/g, '');
+    const opened = await openDialer(phone);
+    if (!opened) {
+      Alert.alert('No Dialer Available', `Dial manually: ${phone}`);
+    }
+  };
+
+  /** The agent hung up — stop the timer and move to the logging form. */
+  const handleHungUp = () => {
+    stopCallTimer();
+    // Prefill duration with the elapsed seconds (agent can still edit it)
+    if (!duration.trim()) setDuration(String(callSeconds));
     setPhase('logging');
   };
 
@@ -131,6 +210,13 @@ export default function CallingScreen({ route, navigation }: Props) {
         follow_up_at: scheduleRecall && recallDate ? new Date(recallDate).toISOString() : undefined,
       });
 
+      // Schedule a local reminder for the recall, if one was set.
+      // Fire-and-forget: a denied permission or an emulator just means
+      // no reminder — the recall itself is already stored in the backend.
+      if (scheduleRecall && recallDate) {
+        scheduleRecallNotification(contact.name, new Date(recallDate)).catch(() => undefined);
+      }
+
       // If the backend signals a WhatsApp follow-up is appropriate, show the prompt
       if (data.whatsappUrl && WHATSAPP_TRIGGER_OUTCOMES.includes(outcome)) {
         setWhatsappUrl(data.whatsappUrl);
@@ -151,17 +237,14 @@ export default function CallingScreen({ route, navigation }: Props) {
   const handleSendWhatsApp = async () => {
     if (!whatsappUrl) return;
     try {
-      const supported = await Linking.canOpenURL(whatsappUrl);
-      if (!supported) {
-        Alert.alert(
-          'WhatsApp Not Found',
-          'WhatsApp does not appear to be installed on this device. The call has been logged.',
-        );
-      } else {
-        await Linking.openURL(whatsappUrl);
-      }
+      // https://wa.me opens in the browser or WhatsApp directly; skip the
+      // canOpenURL pre-check (same Android package-visibility pitfall).
+      await Linking.openURL(whatsappUrl);
     } catch {
-      Alert.alert('Error', 'Could not open WhatsApp.');
+      Alert.alert(
+        'Could Not Open Link',
+        'WhatsApp does not appear to be installed on this device. The call has been logged.',
+      );
     } finally {
       setShowWhatsappModal(false);
       setWhatsappUrl(null);
@@ -178,10 +261,13 @@ export default function CallingScreen({ route, navigation }: Props) {
     loadNextContact();
   };
 
+  /** Releases the claimed contact back to the pool for other agents. The
+   *  backend requeues it at the end of the campaign so this agent doesn't
+   *  immediately receive it again. */
   const handleSkip = async () => {
     if (!contact) return;
     try {
-      await api.patch(`/api/contacts/${contact.id}/status`, { status: 'skipped' });
+      await api.patch(`/api/contacts/${contact.id}/status`, { status: 'pending' });
       loadNextContact();
     } catch {
       Alert.alert('Error', 'Failed to skip contact');
@@ -203,6 +289,26 @@ export default function CallingScreen({ route, navigation }: Props) {
       <View style={styles.center}>
         <ActivityIndicator size="large" color="#4f46e5" />
         <Text style={{ marginTop: 12, color: '#6b7280' }}>Loading next contact…</Text>
+      </View>
+    );
+  }
+
+  if (phase === 'error') {
+    return (
+      <View style={styles.center}>
+        <Text style={styles.doneEmoji}>⚠️</Text>
+        <Text style={styles.doneTitle}>Couldn't load contacts</Text>
+        <Text style={styles.doneSubtitle}>
+          Check your connection and the API URL, then try again.
+        </Text>
+        <TouchableOpacity style={styles.backBtn} onPress={loadNextContact}>
+          <Text style={styles.backBtnText}>Retry</Text>
+        </TouchableOpacity>
+        <TouchableOpacity style={{ marginTop: 16 }} onPress={() => navigation.goBack()}>
+          <Text style={{ color: '#6b7280', fontSize: 14, textDecorationLine: 'underline' }}>
+            Back to Campaign
+          </Text>
+        </TouchableOpacity>
       </View>
     );
   }
@@ -278,6 +384,35 @@ export default function CallingScreen({ route, navigation }: Props) {
             style={styles.logOnlyBtn}
             onPress={() => setPhase('logging')}
           >
+            <Text style={styles.logOnlyBtnText}>Log without calling</Text>
+          </TouchableOpacity>
+        </View>
+      )}
+
+      {/* Live call screen (after the dialer opens) */}
+      {phase === 'calling' && contact && (
+        <View style={styles.callingCard}>
+          <View style={styles.callingGlow}>
+            <Text style={styles.callingEmoji}>📞</Text>
+            <Text style={styles.callingName}>{contact.name}</Text>
+            <Text style={styles.callingPhone}>{contact.phone_number}</Text>
+
+            <View style={styles.timerChip}>
+              <Text style={styles.timerChipText}>{formatMMSS(callSeconds)}</Text>
+            </View>
+
+            <Text style={styles.callingHint}>On the call now. The timer runs until you hang up.</Text>
+          </View>
+
+          <TouchableOpacity style={styles.hangupBtn} onPress={handleHungUp}>
+            <Text style={styles.hangupBtnText}>📱  I&apos;ve hung up — log this call</Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity style={styles.redialBtn} onPress={handleRedial}>
+            <Text style={styles.redialBtnText}>↻  Reconnect / Redial</Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity style={styles.logOnlyBtn} onPress={handleHungUp}>
             <Text style={styles.logOnlyBtnText}>Log without calling</Text>
           </TouchableOpacity>
         </View>
@@ -436,13 +571,13 @@ const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#f8fafc' },
   center: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: 24 },
   doneEmoji: { fontSize: 56, marginBottom: 16 },
-  doneTitle: { fontSize: 24, fontWeight: '700', color: '#111827' },
+  doneTitle: { fontSize: 24, fontFamily: fontFamily.bold, color: '#111827' },
   doneSubtitle: { fontSize: 15, color: '#6b7280', marginTop: 8, textAlign: 'center' },
   backBtn: {
     marginTop: 24, backgroundColor: '#4f46e5', borderRadius: 12,
     paddingHorizontal: 24, paddingVertical: 14,
   },
-  backBtnText: { color: '#fff', fontSize: 15, fontWeight: '600' },
+  backBtnText: { color: '#fff', fontSize: 15, fontFamily: fontFamily.semibold },
 
   // Contact card
   contactCard: {
@@ -454,19 +589,57 @@ const styles = StyleSheet.create({
     alignSelf: 'flex-start', backgroundColor: '#eef2ff', paddingHorizontal: 10,
     paddingVertical: 4, borderRadius: 20, marginBottom: 12,
   },
-  attemptBadgeText: { fontSize: 12, color: '#4f46e5', fontWeight: '600' },
-  contactName: { fontSize: 22, fontWeight: '700', color: '#111827', marginBottom: 4 },
-  contactPhone: { fontSize: 17, color: '#4f46e5', fontWeight: '500', fontFamily: Platform.OS === 'ios' ? 'Courier' : 'monospace' },
+  attemptBadgeText: { fontSize: 12, color: '#4f46e5', fontFamily: fontFamily.semibold },
+  contactName: { fontSize: 22, fontFamily: fontFamily.bold, color: '#111827', marginBottom: 4 },
+  contactPhone: { fontSize: 17, color: '#4f46e5', fontFamily: Platform.OS === 'ios' ? 'Courier' : 'monospace' },
   remarksBox: {
     marginTop: 14, backgroundColor: '#f9fafb', borderRadius: 10, padding: 12,
     borderLeftWidth: 3, borderLeftColor: '#6366f1',
   },
-  remarksLabel: { fontSize: 11, fontWeight: '600', color: '#6b7280', textTransform: 'uppercase', marginBottom: 4, letterSpacing: 0.5 },
+  remarksLabel: { fontSize: 11, fontFamily: fontFamily.semibold, color: '#6b7280', textTransform: 'uppercase', marginBottom: 4, letterSpacing: 0.5 },
   remarksText: { fontSize: 14, color: '#374151' },
   historyBox: { marginTop: 12, backgroundColor: '#f9fafb', borderRadius: 10, padding: 12 },
   historyItem: { marginTop: 8 },
-  historyMeta: { fontSize: 12, color: '#6b7280', fontWeight: '500' },
+  historyMeta: { fontSize: 12, color: '#6b7280', fontFamily: fontFamily.medium },
   historyRemarks: { fontSize: 13, color: '#374151', marginTop: 2 },
+
+  // Live call screen
+  callingCard: {
+    margin: 16, backgroundColor: '#fff', borderRadius: 20, padding: 24,
+    alignItems: 'center',
+    shadowColor: '#000', shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.08, shadowRadius: 8, elevation: 3,
+  },
+  callingGlow: {
+    alignItems: 'center', backgroundColor: '#f0fdf4', borderRadius: 16,
+    padding: 20, width: '100%', borderWidth: 1, borderColor: '#bbf7d0',
+  },
+  callingEmoji: { fontSize: 48, marginBottom: 8 },
+  callingName: { fontSize: 24, fontFamily: fontFamily.bold, color: '#111827', textAlign: 'center' },
+  callingPhone: {
+    fontSize: 17, color: '#16a34a', marginTop: 4,
+    fontFamily: Platform.OS === 'ios' ? 'Courier' : 'monospace',
+  },
+  timerChip: {
+    marginTop: 18, backgroundColor: '#16a34a', borderRadius: 14,
+    paddingHorizontal: 28, paddingVertical: 12,
+    shadowColor: '#16a34a', shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.35, shadowRadius: 8, elevation: 6,
+  },
+  timerChipText: { color: '#fff', fontSize: 32, fontFamily: fontFamily.bold, letterSpacing: 2 },
+  callingHint: { fontSize: 12, color: '#6b7280', marginTop: 14, textAlign: 'center' },
+  hangupBtn: {
+    marginTop: 20, backgroundColor: '#4f46e5', borderRadius: 14, padding: 18,
+    alignItems: 'center', width: '100%',
+    shadowColor: '#4f46e5', shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.3, shadowRadius: 8, elevation: 6,
+  },
+  hangupBtnText: { color: '#fff', fontSize: 16, fontFamily: fontFamily.semibold },
+  redialBtn: {
+    marginTop: 10, backgroundColor: '#f3f4f6', borderRadius: 12, padding: 12,
+    alignItems: 'center', width: '100%', borderWidth: 1, borderColor: '#e5e7eb',
+  },
+  redialBtnText: { color: '#374151', fontSize: 14, fontFamily: fontFamily.semibold },
 
   // Actions (ready phase)
   actions: { paddingHorizontal: 16, gap: 10 },
@@ -476,25 +649,25 @@ const styles = StyleSheet.create({
     shadowColor: '#16a34a', shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.3, shadowRadius: 8, elevation: 6,
   },
-  callBtnText: { color: '#fff', fontSize: 20, fontWeight: '700' },
+  callBtnText: { color: '#fff', fontSize: 20, fontFamily: fontFamily.bold },
   secondaryActions: { flexDirection: 'row', gap: 10 },
   skipBtn: {
     flex: 1, backgroundColor: '#f3f4f6', borderRadius: 12,
     padding: 14, alignItems: 'center',
   },
-  skipBtnText: { color: '#374151', fontSize: 14, fontWeight: '600' },
+  skipBtnText: { color: '#374151', fontSize: 14, fontFamily: fontFamily.semibold },
   completeBtn: {
     flex: 1, backgroundColor: '#dcfce7', borderRadius: 12,
     padding: 14, alignItems: 'center',
   },
-  completeBtnText: { color: '#166534', fontSize: 14, fontWeight: '600' },
+  completeBtnText: { color: '#166534', fontSize: 14, fontFamily: fontFamily.semibold },
   logOnlyBtn: { alignItems: 'center', paddingVertical: 12 },
   logOnlyBtnText: { color: '#6b7280', fontSize: 14, textDecorationLine: 'underline' },
 
   // Log form
   logForm: { paddingHorizontal: 16, paddingTop: 4 },
-  logTitle: { fontSize: 18, fontWeight: '700', color: '#111827', marginBottom: 16 },
-  fieldLabel: { fontSize: 13, fontWeight: '600', color: '#374151', marginBottom: 8 },
+  logTitle: { fontSize: 18, fontFamily: fontFamily.bold, color: '#111827', marginBottom: 16 },
+  fieldLabel: { fontSize: 13, fontFamily: fontFamily.semibold, color: '#374151', marginBottom: 8 },
   outcomesGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 16 },
   outcomeBtn: {
     flexDirection: 'row', alignItems: 'center', gap: 6,
@@ -503,7 +676,7 @@ const styles = StyleSheet.create({
   },
   outcomeBtnActive: { backgroundColor: '#eef2ff', borderColor: '#6366f1' },
   outcomeEmoji: { fontSize: 16 },
-  outcomeBtnText: { fontSize: 13, color: '#374151', fontWeight: '500' },
+  outcomeBtnText: { fontSize: 13, color: '#374151', fontFamily: fontFamily.medium },
   outcomeBtnTextActive: { color: '#4f46e5' },
   textArea: {
     borderWidth: 1, borderColor: '#d1d5db', borderRadius: 10,
@@ -526,8 +699,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14, paddingVertical: 8, backgroundColor: '#eef2ff',
     borderRadius: 20,
   },
-  recallQuickText: { fontSize: 13, color: '#4f46e5', fontWeight: '500' },
-  recallDateDisplay: { fontSize: 13, color: '#374151', fontWeight: '500' },
+  recallQuickText: { fontSize: 13, color: '#4f46e5', fontFamily: fontFamily.medium },
+  recallDateDisplay: { fontSize: 13, color: '#374151', fontFamily: fontFamily.medium },
   saveBtn: {
     backgroundColor: '#4f46e5', borderRadius: 14, padding: 18,
     alignItems: 'center', marginTop: 4,
@@ -535,7 +708,7 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.3, shadowRadius: 8, elevation: 6,
   },
   saveBtnDisabled: { opacity: 0.6 },
-  saveBtnText: { color: '#fff', fontSize: 17, fontWeight: '700' },
+  saveBtnText: { color: '#fff', fontSize: 17, fontFamily: fontFamily.bold },
   skipBtn2: { alignItems: 'center', paddingVertical: 14 },
   skipBtnText2: { color: '#6b7280', fontSize: 14, textDecorationLine: 'underline' },
 
@@ -548,12 +721,12 @@ const styles = StyleSheet.create({
     backgroundColor: '#fff', borderTopLeftRadius: 20, borderTopRightRadius: 20,
     padding: 24, paddingBottom: 36,
   },
-  modalTitle: { fontSize: 17, fontWeight: '600', color: '#111827', marginBottom: 16 },
+  modalTitle: { fontSize: 17, fontFamily: fontFamily.semibold, color: '#111827', marginBottom: 16 },
   modalHint: { fontSize: 12, color: '#6b7280', marginBottom: 16, marginTop: -8 },
   modalBtn: {
     backgroundColor: '#4f46e5', borderRadius: 12, padding: 14, alignItems: 'center',
   },
-  modalBtnText: { color: '#fff', fontSize: 15, fontWeight: '600' },
+  modalBtnText: { color: '#fff', fontSize: 15, fontFamily: fontFamily.semibold },
 
   // WhatsApp no-answer modal
   waModalEmoji: { fontSize: 40, textAlign: 'center', marginBottom: 8 },
@@ -567,7 +740,7 @@ const styles = StyleSheet.create({
     shadowColor: '#25D366', shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.3, shadowRadius: 8, elevation: 6,
   },
-  waSendBtnText: { color: '#fff', fontSize: 16, fontWeight: '700' },
+  waSendBtnText: { color: '#fff', fontSize: 16, fontFamily: fontFamily.bold },
   waSkipBtn: { alignItems: 'center', paddingVertical: 10 },
   waSkipBtnText: { color: '#6b7280', fontSize: 14, textDecorationLine: 'underline' },
 });

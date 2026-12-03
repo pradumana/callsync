@@ -5,6 +5,19 @@ import { UpdateContactStatusBody } from '../types';
 
 const router = Router();
 
+// ─── in_progress claim registry ────────────────────────────────────────────────
+// Tracks when each contact was claimed (picked via /next). Claims older than
+// 15 minutes — or claims lost to a server restart — are released back into the
+// pool so an agent who closed the app without logging doesn't wedge a contact.
+const CLAIM_TTL_MS = 15 * 60 * 1000;
+const claims = new Map<string, number>(); // contactId → claim timestamp
+
+function isClaimStale(contactId: string): boolean {
+  const t = claims.get(contactId);
+  // Unknown claim (server restarted while an agent was mid-call) is stale.
+  return t === undefined || Date.now() - t > CLAIM_TTL_MS;
+}
+
 // ─── List contacts in a campaign ──────────────────────────────────────────────
 router.get('/campaign/:campaignId', requireAuth, async (req: AuthRequest, res: Response): Promise<void> => {
   // Verify campaign belongs to user
@@ -55,7 +68,7 @@ router.get('/:id', requireAuth, async (req: AuthRequest, res: Response): Promise
 router.patch('/:id/status', requireAuth, async (req: AuthRequest, res: Response): Promise<void> => {
   const body = req.body as UpdateContactStatusBody;
 
-  const VALID_STATUSES = ['pending', 'called', 'completed', 'skipped'];
+  const VALID_STATUSES = ['pending', 'called', 'completed', 'skipped', 'in_progress'];
   if (!body.status || !VALID_STATUSES.includes(body.status)) {
     res.status(400).json({ error: `status must be one of: ${VALID_STATUSES.join(', ')}` });
     return;
@@ -71,19 +84,38 @@ router.patch('/:id/status', requireAuth, async (req: AuthRequest, res: Response)
   // Verify ownership
   const { data: contact, error: conErr } = await supabaseAdmin
     .from('contacts')
-    .select('id, campaigns!inner(user_id)')
+    .select('id, status, campaign_id, campaigns!inner(user_id)')
     .eq('id', req.params.id)
     .eq('campaigns.user_id', req.userId!)
     .single();
 
   if (conErr || !contact) { res.status(404).json({ error: 'Contact not found' }); return; }
 
+  // Only touch follow_up_at when the caller explicitly sends it, so a plain
+  // skip/status change no longer wipes an existing recall.
+  const patch: { status: string; follow_up_at?: string | null; sort_order?: number } = { status: body.status };
+  if (body.follow_up_at !== undefined) {
+    patch.follow_up_at = body.follow_up_at || null;
+  }
+
+  // Skipping a claimed (in_progress) contact releases it back into the pool
+  // for other agents — requeue it at the END of the campaign so the agent who
+  // skipped doesn't immediately receive it again from /next.
+  if (body.status === 'pending' && contact.status === 'in_progress') {
+    claims.delete(req.params.id);
+    const { data: maxRow } = await supabaseAdmin
+      .from('contacts')
+      .select('sort_order')
+      .eq('campaign_id', contact.campaign_id)
+      .order('sort_order', { ascending: false })
+      .limit(1)
+      .single();
+    patch.sort_order = ((maxRow?.sort_order as number | undefined) ?? 0) + 1;
+  }
+
   const { data, error } = await supabaseAdmin
     .from('contacts')
-    .update({
-      status: body.status,
-      follow_up_at: body.follow_up_at || null,
-    })
+    .update(patch)
     .eq('id', req.params.id)
     .select()
     .single();
@@ -123,6 +155,9 @@ router.patch('/:id/remarks', requireAuth, async (req: AuthRequest, res: Response
 });
 
 // ─── Get next pending contact in campaign ────────────────────────────────────
+// Picks the next callable contact and atomically claims it by flipping its
+// status to in_progress, so a second agent asking for /next never receives the
+// same contact.
 router.get('/campaign/:campaignId/next', requireAuth, async (req: AuthRequest, res: Response): Promise<void> => {
   const { data: campaign } = await supabaseAdmin
     .from('campaigns')
@@ -133,31 +168,81 @@ router.get('/campaign/:campaignId/next', requireAuth, async (req: AuthRequest, r
 
   if (!campaign) { res.status(404).json({ error: 'Campaign not found' }); return; }
 
-  // First check for overdue follow-ups
-  const { data: followUp } = await supabaseAdmin
+  // ── Stale lock recovery ────────────────────────────────────────────────────
+  // Release in_progress contacts whose claim expired (agent closed the app
+  // without logging, or the backend restarted). Contacts that carried a
+  // follow_up_at go back to 'called' so they resurface as overdue recalls;
+  // plain ones go back to 'pending'.
+  const { data: stale } = await supabaseAdmin
     .from('contacts')
-    .select(`*, call_attempts(id, attempt_number, outcome, remarks, call_date, duration_seconds, follow_up_at)`)
+    .select('id, follow_up_at')
     .eq('campaign_id', req.params.campaignId)
-    .eq('status', 'called')
-    .lte('follow_up_at', new Date().toISOString())
-    .order('follow_up_at', { ascending: true })
-    .limit(1)
-    .single();
+    .eq('status', 'in_progress')
+    .limit(50);
 
-  if (followUp) { res.json(followUp); return; }
+  for (const c of stale || []) {
+    if (isClaimStale(c.id)) {
+      claims.delete(c.id);
+      await supabaseAdmin
+        .from('contacts')
+        .update({ status: c.follow_up_at ? 'called' : 'pending' })
+        .eq('id', c.id)
+        .eq('status', 'in_progress'); // only release if nobody re-claimed it meanwhile
+    }
+  }
 
-  // Then get next pending
-  const { data, error } = await supabaseAdmin
-    .from('contacts')
-    .select(`*, call_attempts(id, attempt_number, outcome, remarks, call_date, duration_seconds, follow_up_at)`)
-    .eq('campaign_id', req.params.campaignId)
-    .eq('status', 'pending')
-    .order('sort_order', { ascending: true })
-    .limit(1)
-    .single();
+  const CONTACT_SELECT = `*, call_attempts(id, attempt_number, outcome, remarks, call_date, duration_seconds, follow_up_at)`;
 
-  if (error || !data) { res.status(404).json({ error: 'No more contacts to call' }); return; }
-  res.json(data);
+  // ── Candidates: overdue follow-ups first, then fresh pending ───────────────
+  const [followUpRes, pendingRes] = await Promise.all([
+    supabaseAdmin
+      .from('contacts')
+      .select(CONTACT_SELECT)
+      .eq('campaign_id', req.params.campaignId)
+      .eq('status', 'called')
+      .lte('follow_up_at', new Date().toISOString())
+      .order('follow_up_at', { ascending: true })
+      .limit(5),
+    supabaseAdmin
+      .from('contacts')
+      .select(CONTACT_SELECT)
+      .eq('campaign_id', req.params.campaignId)
+      .eq('status', 'pending')
+      .order('sort_order', { ascending: true })
+      .limit(5),
+  ]);
+
+  const candidates = [...(followUpRes.data || []), ...(pendingRes.data || [])];
+
+  // ── Atomically claim the first candidate still in its expected status ─────
+  for (const candidate of candidates) {
+    const { data: claimed, error: claimErr } = await supabaseAdmin
+      .from('contacts')
+      .update({ status: 'in_progress' })
+      .eq('id', candidate.id)
+      .eq('status', candidate.status) // claim succeeds only if the row is still in the state we read
+      .select(CONTACT_SELECT)
+      .single();
+
+    if (claimed) {
+      claims.set(candidate.id, Date.now());
+      // Prune expired entries so the map doesn't grow forever
+      if (claims.size > 500) {
+        for (const [id, t] of claims) {
+          if (Date.now() - t > CLAIM_TTL_MS) claims.delete(id);
+        }
+      }
+      res.json(claimed);
+      return;
+    }
+    if (claimErr && claimErr.code !== 'PGRST116') {
+      res.status(500).json({ error: claimErr.message });
+      return;
+    }
+    // PGRST116 = row filtered out (another agent claimed it first) — try next.
+  }
+
+  res.status(404).json({ error: 'No more contacts to call' });
 });
 
 export default router;

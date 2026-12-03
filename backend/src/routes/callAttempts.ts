@@ -86,9 +86,15 @@ router.post('/contact/:contactId', requireAuth, async (req: AuthRequest, res: Re
   // Two clients saving simultaneously can read the same max attempt_number.
   // The DB unique constraint catches the collision; we retry with a fresh
   // number so the second save still succeeds instead of erroring out.
-  const MAX_RETRIES = 3;
+  //
+  // agent_id is stamped on every attempt so reports can show who called.
+  // Until the optional agent_id column is added in Supabase, PostgREST
+  // rejects it (PGRST204) — detect that and retry once without the column
+  // so saving never breaks on an un-migrated database.
+  const MAX_RETRIES = 4;
   let attempt = null;
   let lastInsertError = '';
+  let includeAgentId = true;
 
   for (let i = 0; i < MAX_RETRIES; i++) {
     // Determine next attempt number (fresh read each retry)
@@ -102,17 +108,20 @@ router.post('/contact/:contactId', requireAuth, async (req: AuthRequest, res: Re
 
     const nextAttemptNumber = existing ? (existing.attempt_number as number) + 1 : 1;
 
+    const payload: Record<string, unknown> = {
+      contact_id: req.params.contactId,
+      attempt_number: nextAttemptNumber,
+      outcome: clean.outcome,
+      remarks: clean.remarks,
+      duration_seconds: clean.duration_seconds,
+      follow_up_at: clean.follow_up_at,
+      call_date: new Date().toISOString(),
+    };
+    if (includeAgentId) payload.agent_id = req.userId;
+
     const { data: inserted, error: attErr } = await supabaseAdmin
       .from('call_attempts')
-      .insert({
-        contact_id: req.params.contactId,
-        attempt_number: nextAttemptNumber,
-        outcome: clean.outcome,
-        remarks: clean.remarks,
-        duration_seconds: clean.duration_seconds,
-        follow_up_at: clean.follow_up_at,
-        call_date: new Date().toISOString(),
-      })
+      .insert(payload)
       .select()
       .single();
 
@@ -122,8 +131,22 @@ router.post('/contact/:contactId', requireAuth, async (req: AuthRequest, res: Re
     }
 
     lastInsertError = attErr?.message || 'insert failed';
-    // Only retry on unique-constraint collision (code 23505); other errors abort
-    if (!attErr || attErr.code !== '23505') break;
+
+    // Unique-constraint collision (code 23505) — another agent saved
+    // concurrently; retry with a fresh attempt number.
+    if (attErr && attErr.code === '23505') continue;
+
+    // Unknown column agent_id (PGRST204) — DB not yet migrated; save without it.
+    if (
+      includeAgentId &&
+      attErr &&
+      (attErr.code === 'PGRST204' || /agent_id/i.test(attErr.message || ''))
+    ) {
+      includeAgentId = false;
+      continue;
+    }
+
+    break; // any other error aborts
   }
 
   if (!attempt) {

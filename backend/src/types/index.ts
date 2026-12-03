@@ -11,7 +11,7 @@ export interface Contact {
   name: string;
   phone_number: string;
   original_remarks: string | null;
-  status: 'pending' | 'called' | 'completed' | 'skipped';
+  status: 'pending' | 'called' | 'in_progress' | 'completed' | 'skipped';
   follow_up_at: string | null;
   sort_order: number;
   created_at: string;
@@ -20,6 +20,7 @@ export interface Contact {
 export interface CallAttempt {
   id: string;
   contact_id: string;
+  agent_id: string | null;
   attempt_number: number;
   outcome: 'connected' | 'no_answer' | 'busy' | 'wrong_number' | 'callback' | 'completed';
   remarks: string | null;
