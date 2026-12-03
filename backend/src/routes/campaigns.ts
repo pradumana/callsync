@@ -62,8 +62,13 @@ router.post(
   async (req: AuthRequest, res: Response): Promise<void> => {
     if (!req.file) { res.status(400).json({ error: 'No file uploaded' }); return; }
     const { campaign_name } = req.body as { campaign_name?: string };
-    if (!campaign_name?.trim()) {
+    const trimmedName = (campaign_name || '').trim();
+    if (!trimmedName) {
       res.status(400).json({ error: 'campaign_name is required' });
+      return;
+    }
+    if (trimmedName.length > 120) {
+      res.status(400).json({ error: 'campaign_name must be at most 120 characters' });
       return;
     }
 
@@ -82,7 +87,7 @@ router.post(
       // Create campaign
       const { data: campaign, error: campErr } = await supabaseAdmin
         .from('campaigns')
-        .insert({ user_id: req.userId!, campaign_name: campaign_name.trim() })
+        .insert({ user_id: req.userId!, campaign_name: trimmedName })
         .select()
         .single();
 
@@ -91,28 +96,35 @@ router.post(
         return;
       }
 
-      // Insert contacts
+      // Insert contacts (chunked to stay within Supabase insert limits)
       const contactInserts = rows.map((r, idx) => ({
         campaign_id: campaign.id,
         name: r.name,
         phone_number: r.phone,
-        original_remarks: r.remarks || null,
+        original_remarks: r.remarks ? r.remarks.substring(0, 5000) : null,
         status: 'pending',
         sort_order: idx,
       }));
 
-      const { error: contactErr } = await supabaseAdmin
-        .from('contacts')
-        .insert(contactInserts);
+      let contactErr: { message?: string } | null = null;
+      const CHUNK = 500;
+      for (let i = 0; i < contactInserts.length; i += CHUNK) {
+        const { error } = await supabaseAdmin
+          .from('contacts')
+          .insert(contactInserts.slice(i, i + CHUNK));
+        if (error) { contactErr = error; break; }
+      }
 
       if (contactErr) {
-        // Rollback campaign
+        // Rollback the campaign so a retry never creates duplicates
         await supabaseAdmin.from('campaigns').delete().eq('id', campaign.id);
-        res.status(500).json({ error: contactErr.message });
+        res.status(500).json({
+          error: `Contact import failed: ${contactErr.message}. The campaign was removed — it is safe to retry the upload.`,
+        });
         return;
       }
 
-      res.status(201).json({ campaign, contact_count: rows.length });
+      res.status(201).json({ campaign, contact_count: contactInserts.length });
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Upload error';
       res.status(400).json({ error: msg });

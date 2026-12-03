@@ -4,6 +4,7 @@ import {
   KeyboardAvoidingView, Platform, ScrollView, ActivityIndicator, Alert,
 } from 'react-native';
 import { useAuth } from '../contexts/AuthContext';
+import { supabase } from '../lib/supabase';
 
 export default function LoginScreen() {
   const { signIn, signUp } = useAuth();
@@ -17,14 +18,28 @@ export default function LoginScreen() {
       Alert.alert('Error', 'Please enter email and password');
       return;
     }
+    if (password.length < 6) {
+      Alert.alert('Error', 'Password must be at least 6 characters');
+      return;
+    }
     setLoading(true);
     try {
       if (mode === 'login') {
         await signIn(email.trim(), password);
+        // Navigation happens automatically when the auth context sees the session
       } else {
-        await signUp(email.trim(), password);
-        Alert.alert('Account created', 'You can now sign in with your credentials.');
-        setMode('login');
+        const { data } = await supabase.auth.signUp({ email: email.trim(), password });
+        if (data.session) {
+          // Email confirmation disabled — user is signed in right away.
+          // Navigation happens automatically via the auth context.
+        } else if (data.user) {
+          // Email confirmation required — tell the user to check their inbox
+          Alert.alert(
+            'Confirm your email',
+            'We sent a verification link to ' + email.trim() + '. Tap it, then sign in here.'
+          );
+          setMode('login');
+        }
       }
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'An error occurred';

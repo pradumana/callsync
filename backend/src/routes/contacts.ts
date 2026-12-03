@@ -55,7 +55,18 @@ router.get('/:id', requireAuth, async (req: AuthRequest, res: Response): Promise
 router.patch('/:id/status', requireAuth, async (req: AuthRequest, res: Response): Promise<void> => {
   const body = req.body as UpdateContactStatusBody;
 
-  if (!body.status) { res.status(400).json({ error: 'status is required' }); return; }
+  const VALID_STATUSES = ['pending', 'called', 'completed', 'skipped'];
+  if (!body.status || !VALID_STATUSES.includes(body.status)) {
+    res.status(400).json({ error: `status must be one of: ${VALID_STATUSES.join(', ')}` });
+    return;
+  }
+  if (body.follow_up_at !== undefined && body.follow_up_at !== null) {
+    const d = new Date(body.follow_up_at);
+    if (isNaN(d.getTime())) {
+      res.status(400).json({ error: 'follow_up_at must be a valid ISO 8601 date string' });
+      return;
+    }
+  }
 
   // Verify ownership
   const { data: contact, error: conErr } = await supabaseAdmin

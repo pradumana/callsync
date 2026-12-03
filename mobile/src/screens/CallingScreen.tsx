@@ -74,6 +74,10 @@ export default function CallingScreen({ route, navigation }: Props) {
     if (!contact) return;
     // Clean phone number and open dialer
     const phone = contact.phone_number.replace(/\s+/g, '').replace(/[^\d+]/g, '');
+    if (!phone) {
+      Alert.alert('Invalid Number', 'This contact has no valid phone number. Skip or mark it complete.');
+      return;
+    }
     const url = `tel:${phone}`;
 
     const supported = await Linking.canOpenURL(url);
@@ -89,13 +93,41 @@ export default function CallingScreen({ route, navigation }: Props) {
 
   const handleSave = async () => {
     if (!contact) return;
+
+    // Validate the custom recall date before constructing the payload —
+    // an invalid string would throw RangeError in new Date().toISOString()
+    if (scheduleRecall && recallDate) {
+      const d = new Date(recallDate);
+      if (isNaN(d.getTime())) {
+        Alert.alert(
+          'Invalid Recall Time',
+          'Please use the format YYYY-MM-DDTHH:MM, e.g. 2024-12-31T14:30.'
+        );
+        return;
+      }
+      if (d.getTime() < Date.now()) {
+        Alert.alert('Invalid Recall Time', 'The recall time must be in the future.');
+        return;
+      }
+    }
+
+    // Validate duration if provided
+    let durationSeconds: number | undefined;
+    if (duration.trim()) {
+      durationSeconds = parseInt(duration, 10);
+      if (isNaN(durationSeconds) || durationSeconds < 0 || durationSeconds > 86400) {
+        Alert.alert('Invalid Duration', 'Duration must be a number of seconds between 0 and 86400.');
+        return;
+      }
+    }
+
     setSaving(true);
 
     try {
       const { data } = await api.post(`/api/call-attempts/contact/${contact.id}`, {
         outcome,
         remarks: remarks.trim() || undefined,
-        duration_seconds: duration ? parseInt(duration, 10) : undefined,
+        duration_seconds: durationSeconds,
         follow_up_at: scheduleRecall && recallDate ? new Date(recallDate).toISOString() : undefined,
       });
 

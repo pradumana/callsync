@@ -54,8 +54,13 @@ export default function UploadModal({ onClose, onSuccess }: Props) {
       await api.post('/api/campaigns/upload', form);
       onSuccess();
     } catch (err: unknown) {
-      const msg = (err as { response?: { data?: { error?: string } } })?.response?.data?.error || 'Upload failed';
-      setError(msg);
+      const e = err as { code?: string; response?: { data?: { error?: string } } };
+      // Timeout or network failure — restore the modal so the user can retry
+      if (e.code === 'ECONNABORTED' || !e.response) {
+        setError('Upload timed out or the server could not be reached. Please try again.');
+      } else {
+        setError(e.response?.data?.error || 'Upload failed');
+      }
       setStep('preview');
     }
   };

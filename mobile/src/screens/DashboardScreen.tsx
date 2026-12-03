@@ -14,6 +14,7 @@ type Props = NativeStackScreenProps<RootStackParamList, 'Dashboard'>;
 
 interface PendingRecall extends Contact {
   campaigns: { campaign_name: string };
+  is_overdue?: boolean;
 }
 
 export default function DashboardScreen({ navigation }: Props) {
@@ -86,7 +87,10 @@ export default function DashboardScreen({ navigation }: Props) {
               {recalls.map((r) => (
                 <TouchableOpacity
                   key={r.id}
-                  style={styles.recallCard}
+                  style={[
+                    styles.recallCard,
+                    r.is_overdue === false && styles.recallCardUpcoming,
+                  ]}
                   onPress={() =>
                     navigation.navigate('Campaign', {
                       campaignId: r.campaign_id,
@@ -94,11 +98,13 @@ export default function DashboardScreen({ navigation }: Props) {
                     })
                   }
                 >
-                  <Text style={styles.recallName}>{r.name}</Text>
+                  <Text style={styles.recallName}>
+                    {r.is_overdue === false ? '📅 ' : '🔴 '}{r.name}
+                  </Text>
                   <Text style={styles.recallMeta}>
                     {r.phone_number} · {r.campaigns?.campaign_name}
                   </Text>
-                  <Text style={styles.recallTime}>
+                  <Text style={[styles.recallTime, r.is_overdue === false && styles.recallTimeUpcoming]}>
                     {r.follow_up_at
                       ? formatDistanceToNow(new Date(r.follow_up_at), { addSuffix: true })
                       : '—'}
@@ -164,9 +170,13 @@ const styles = StyleSheet.create({
     backgroundColor: '#fff7ed', borderRadius: 12, padding: 14,
     borderWidth: 1, borderColor: '#fed7aa',
   },
+  recallCardUpcoming: {
+    backgroundColor: '#f0fdfa', borderColor: '#ccfbf1',
+  },
   recallName: { fontSize: 15, fontWeight: '600', color: '#111827' },
   recallMeta: { fontSize: 13, color: '#6b7280', marginTop: 2 },
   recallTime: { fontSize: 13, color: '#c2410c', marginTop: 4, fontWeight: '500' },
+  recallTimeUpcoming: { color: '#0f766e' },
   campaignCard: {
     marginHorizontal: 20, marginBottom: 10,
     backgroundColor: '#fff', borderRadius: 14, padding: 16,

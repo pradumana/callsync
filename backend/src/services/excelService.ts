@@ -31,6 +31,9 @@ async function parseExcel(buffer: Buffer): Promise<ContactRow[]> {
 
   const rows: ContactRow[] = [];
   let headers: string[] = [];
+  let nameIdx = -1;
+  let phoneIdx = -1;
+  let remarksIdx = -1;
 
   sheet.eachRow((row, rowNumber) => {
     const values = row.values as (string | null | undefined)[];
@@ -39,23 +42,16 @@ async function parseExcel(buffer: Buffer): Promise<ContactRow[]> {
 
     if (rowNumber === 1) {
       headers = cells.map((h) => h.toLowerCase());
+      // Resolve column indexes once, right after the header row
+      nameIdx = headers.findIndex((h) => h.includes('name'));
+      phoneIdx = headers.findIndex(
+        (h) => h.includes('phone') || h.includes('mobile') || h.includes('number')
+      );
+      remarksIdx = headers.findIndex((h) => h.includes('remark') || h.includes('note'));
       return;
     }
 
     if (cells.every((c) => c === '')) return; // skip empty rows
-
-    const nameIdx = headers.findIndex((h) => h.includes('name'));
-    const phoneIdx = headers.findIndex(
-      (h) => h.includes('phone') || h.includes('mobile') || h.includes('number')
-    );
-    const remarksIdx = headers.findIndex((h) => h.includes('remark') || h.includes('note'));
-
-    if (nameIdx === -1 || phoneIdx === -1) {
-      throw new Error(
-        'Could not find Name and Phone columns. ' +
-          'Please ensure your file has columns named "Name" and "Phone".'
-      );
-    }
 
     rows.push({
       name: cells[nameIdx] || '',
@@ -64,7 +60,15 @@ async function parseExcel(buffer: Buffer): Promise<ContactRow[]> {
     });
   });
 
-  return rows.filter((r) => r.name || r.phone);
+  // Header validation runs once, after the header row is parsed
+  if (nameIdx === -1 || phoneIdx === -1) {
+    throw new Error(
+      'Could not find Name and Phone columns. ' +
+        'Please ensure your file has columns named "Name" and "Phone".'
+    );
+  }
+
+  return rows.filter((r) => r.name && r.phone);
 }
 
 function parseCSV(buffer: Buffer): Promise<ContactRow[]> {
@@ -89,7 +93,7 @@ function parseCSV(buffer: Buffer): Promise<ContactRow[]> {
           remarks: getVal((k) => k.includes('remark') || k.includes('note')),
         });
       })
-      .on('end', () => resolve(rows.filter((r) => r.name || r.phone)))
+      .on('end', () => resolve(rows.filter((r) => r.name && r.phone)))
       .on('error', reject);
   });
 }
