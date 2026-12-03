@@ -1,5 +1,13 @@
 # CallSync — Deployment Guide
 
+## Live URLs
+
+| Service | URL |
+|---|---|
+| **Backend API** | https://backend-mocha-rho-74.vercel.app |
+| **Web App** | https://web-nine-nu-49.vercel.app |
+| **Supabase** | https://eoiznvaxqoprnsdsdyvm.supabase.co |
+
 This guide takes you from zero to a live backend, live web app, and downloadable Android APK.
 
 ---
