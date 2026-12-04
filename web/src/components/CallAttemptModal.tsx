@@ -44,13 +44,27 @@ export default function CallAttemptModal({ contact, onClose, onSuccess }: Props)
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
+
+    // callback must have a recall time
+    if (outcome === 'callback' && (!scheduleRecall || !recallTime)) {
+      setScheduleRecall(true);
+      setError('Please set a recall time for Callback Requested.');
+      return;
+    }
+
+    const durationNum = duration ? parseInt(duration, 10) : undefined;
+    if (durationNum !== undefined && (isNaN(durationNum) || durationNum < 0 || durationNum > 86400)) {
+      setError('Duration must be a number between 0 and 86400 seconds.');
+      return;
+    }
+
     setLoading(true);
 
     try {
       await api.post(`/api/call-attempts/contact/${contact.id}`, {
         outcome,
         remarks: remarks.trim() || undefined,
-        duration_seconds: duration ? parseInt(duration) : undefined,
+        duration_seconds: durationNum,
         follow_up_at: scheduleRecall && recallTime ? new Date(recallTime).toISOString() : undefined,
       });
       onSuccess();
@@ -84,7 +98,11 @@ export default function CallAttemptModal({ contact, onClose, onSuccess }: Props)
                 <button
                   key={o.value}
                   type="button"
-                  onClick={() => setOutcome(o.value)}
+                  onClick={() => {
+                    setOutcome(o.value);
+                    // callback always needs a recall time — open the section automatically
+                    if (o.value === 'callback') setScheduleRecall(true);
+                  }}
                   className={`text-sm px-3 py-2 rounded-lg border font-medium transition-all ${
                     outcome === o.value ? o.color + ' border-current' : 'bg-white text-gray-700 border-gray-200 hover:border-gray-300'
                   }`}

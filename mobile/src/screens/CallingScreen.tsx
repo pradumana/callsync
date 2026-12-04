@@ -173,15 +173,18 @@ export default function CallingScreen({ route, navigation }: Props) {
   const handleSave = async () => {
     if (!contact) return;
 
-    // Validate the custom recall date before constructing the payload —
-    // an invalid string would throw RangeError in new Date().toISOString()
+    // callback must always have a recall time
+    if (outcome === 'callback' && (!scheduleRecall || !recallDate)) {
+      Alert.alert('Recall Required', 'Please set a recall time for Callback Requested.');
+      setScheduleRecall(true);
+      return;
+    }
+
+    // Validate the custom recall date
     if (scheduleRecall && recallDate) {
       const d = new Date(recallDate);
       if (isNaN(d.getTime())) {
-        Alert.alert(
-          'Invalid Recall Time',
-          'Please use the format YYYY-MM-DDTHH:MM, e.g. 2024-12-31T14:30.'
-        );
+        Alert.alert('Invalid Recall Time', 'Please use the format YYYY-MM-DDTHH:MM, e.g. 2024-12-31T14:30.');
         return;
       }
       if (d.getTime() < Date.now()) {
@@ -429,7 +432,11 @@ export default function CallingScreen({ route, navigation }: Props) {
             {OUTCOMES.map((o) => (
               <TouchableOpacity
                 key={o.value}
-                onPress={() => setOutcome(o.value)}
+                onPress={() => {
+                  setOutcome(o.value);
+                  // callback always needs a recall — open the section automatically
+                  if (o.value === 'callback') setScheduleRecall(true);
+                }}
                 style={[styles.outcomeBtn, outcome === o.value && styles.outcomeBtnActive]}
               >
                 <Text style={styles.outcomeEmoji}>{o.emoji}</Text>

@@ -156,6 +156,16 @@ router.patch('/:id/remarks', requireAuth, async (req: AuthRequest, res: Response
     return;
   }
 
+  if (typeof original_remarks !== 'string') {
+    res.status(400).json({ error: 'original_remarks must be a string' });
+    return;
+  }
+
+  if (original_remarks.length > 5000) {
+    res.status(400).json({ error: 'original_remarks must be at most 5000 characters' });
+    return;
+  }
+
   // Verify ownership
   const { data: contact, error: conErr } = await supabaseAdmin
     .from('contacts')
