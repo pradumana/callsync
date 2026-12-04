@@ -147,30 +147,33 @@ export default function DashboardScreen({ navigation }: Props) {
       data={campaigns}
       keyExtractor={(item) => item.id}
       contentContainerStyle={{ paddingBottom: 32 }}
-      renderItem={({ item }) => (
-        <TouchableOpacity
-          style={styles.campaignCard}
-          onPress={() =>
-            navigation.navigate('Campaign', {
-              campaignId: item.id,
-              campaignName: item.campaign_name,
-            })
-          }
-        >
-          <View style={styles.campaignInfo}>
+      renderItem={({ item }) => {
+        // contacts is typed as { count: number }[] by Supabase
+        const total = (item as unknown as { contacts: { count: number }[] }).contacts?.[0]?.count ?? 0;
+        return (
+          <TouchableOpacity
+            style={styles.campaignCard}
+            onPress={() =>
+              navigation.navigate('Campaign', {
+                campaignId: item.id,
+                campaignName: item.campaign_name,
+              })
+            }
+          >
             <View style={styles.campaignIcon}>
-              <Text style={{ fontSize: 20 }}>📁</Text>
+              <Text style={{ fontSize: 22 }}>📁</Text>
             </View>
             <View style={styles.campaignText}>
               <Text style={styles.campaignName}>{item.campaign_name}</Text>
               <Text style={styles.campaignMeta}>
+                {total > 0 ? `${total} contacts · ` : ''}
                 Created {formatDistanceToNow(new Date(item.created_at), { addSuffix: true })}
               </Text>
             </View>
-          </View>
-          <Text style={styles.arrow}>›</Text>
-        </TouchableOpacity>
-      )}
+            <Text style={styles.arrow}>›</Text>
+          </TouchableOpacity>
+        );
+      }}
       ListEmptyComponent={
         <View style={styles.empty}>
           <Text style={styles.emptyText}>No campaigns yet.</Text>
@@ -204,14 +207,14 @@ const makeStyles = (colors: ColorTokens) => StyleSheet.create({
   campaignCard: {
     marginHorizontal: 20, marginBottom: 10,
     backgroundColor: colors.card, borderRadius: 14, padding: 16,
-    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+    flexDirection: 'row', alignItems: 'center', gap: 12,
     shadowColor: '#000', shadowOffset: { width: 0, height: 1 },
     shadowOpacity: 0.06, shadowRadius: 4, elevation: 2,
   },
-  campaignInfo: { flexDirection: 'row', alignItems: 'center', gap: 12, flex: 1 },
   campaignIcon: {
-    width: 44, height: 44, borderRadius: 12,
+    width: 46, height: 46, borderRadius: 12,
     backgroundColor: '#dcfce7', justifyContent: 'center', alignItems: 'center',
+    flexShrink: 0,
   },
   campaignText: { flex: 1 },
   campaignName: { fontSize: 15, fontFamily: fontFamily.semibold, color: colors.text },
