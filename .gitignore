@@ -20,6 +20,11 @@
 .DS_Store
 **/.DS_Store
 
+# Screenshots / source images used during development
+Screenshot*.png
+mobile/assets/icon-logo-source.png
+mobile/assets/favicon-180.png
+
 # TypeScript cache
 *.tsbuildinfo
 

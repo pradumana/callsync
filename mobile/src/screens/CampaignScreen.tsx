@@ -134,7 +134,7 @@ export default function CampaignScreen({ route, navigation }: Props) {
           <Text style={styles.startBtnText}>📞  Start Calling</Text>
         </TouchableOpacity>
         <TouchableOpacity style={styles.downloadBtn} onPress={handleDownload}>
-          <Text style={styles.downloadBtnText}>⬇ Excel</Text>
+          <Text style={styles.downloadBtnText}>📥 Export</Text>
         </TouchableOpacity>
       </View>
 

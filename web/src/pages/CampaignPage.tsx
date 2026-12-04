@@ -1,8 +1,9 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback, useRef } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import {
-  ArrowLeft, Download, Phone, ChevronDown, ChevronUp,
-  CheckCircle, SkipForward, Clock, RotateCcw, Pencil, X, Check, FileSpreadsheet
+  ArrowLeft, Phone, ChevronDown, ChevronUp,
+  CheckCircle, SkipForward, Clock, RotateCcw, Pencil, X, Check,
+  FileDown, Sheet, Table2,
 } from 'lucide-react';
 import api from '../lib/api';
 import { Campaign, Contact, CallAttempt } from '../types';
@@ -59,6 +60,8 @@ export default function CampaignPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [showExportMenu, setShowExportMenu] = useState(false);
+  const [downloading, setDownloading] = useState<'xlsx' | 'csv' | null>(null);
+  const exportBtnRef = useRef<HTMLDivElement>(null);
 
   const fetchData = useCallback(async () => {
     if (!id) return;
@@ -78,15 +81,73 @@ export default function CampaignPage() {
 
   useEffect(() => {
     fetchData();
-
     const channel = supabase
       .channel(`campaign-${id}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'contacts' }, fetchData)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'call_attempts' }, fetchData)
       .subscribe();
-
     return () => { supabase.removeChannel(channel); };
   }, [fetchData, id]);
+
+  // Close export menu on scroll
+  useEffect(() => {
+    if (!showExportMenu) return;
+    const close = () => setShowExportMenu(false);
+    window.addEventListener('scroll', close, { passive: true });
+    return () => window.removeEventListener('scroll', close);
+  }, [showExportMenu]);
+
+  const triggerDownload = (blob: Blob, filename: string) => {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    // Delay revoke so Safari has time to initiate the download
+    setTimeout(() => URL.revokeObjectURL(url), 250);
+  };
+
+  const safeName = (campaign?.campaign_name ?? 'campaign').replace(/[^a-z0-9]/gi, '_');
+
+  const downloadExcel = async () => {
+    setShowExportMenu(false);
+    if (downloading) return;
+    setDownloading('xlsx');
+    try {
+      const res = await api.get(`/api/campaigns/${id}/download`, {
+        responseType: 'arraybuffer',
+      });
+      const blob = new Blob([res.data], {
+        type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      });
+      if (blob.size < 100) throw new Error('Empty response — download failed');
+      triggerDownload(blob, `${safeName}_export.xlsx`);
+    } catch {
+      alert('Excel download failed. Please try again.');
+    } finally {
+      setDownloading(null);
+    }
+  };
+
+  const downloadCSV = async () => {
+    setShowExportMenu(false);
+    if (downloading) return;
+    setDownloading('csv');
+    try {
+      const res = await api.get(`/api/campaigns/${id}/download/csv`, {
+        responseType: 'arraybuffer',
+      });
+      const blob = new Blob([res.data], { type: 'text/csv;charset=utf-8;' });
+      if (blob.size < 10) throw new Error('Empty response — download failed');
+      triggerDownload(blob, `${safeName}_export.csv`);
+    } catch {
+      alert('CSV download failed. Please try again.');
+    } finally {
+      setDownloading(null);
+    }
+  };
 
   const updateStatus = async (contact: Contact, status: Contact['status']) => {
     try {
@@ -117,36 +178,6 @@ export default function CampaignPage() {
       alert('Failed to save remarks');
     } finally {
       setSavingRemarks(false);
-    }
-  };
-
-  const downloadExcel = async () => {
-    setShowExportMenu(false);
-    try {
-      const res = await api.get(`/api/campaigns/${id}/download`, { responseType: 'blob' });
-      const url = window.URL.createObjectURL(new Blob([res.data]));
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `${(campaign?.campaign_name ?? 'campaign').replace(/[^a-z0-9]/gi, '_')}_export.xlsx`;
-      a.click();
-      window.URL.revokeObjectURL(url);
-    } catch {
-      alert('Download failed. Please try again.');
-    }
-  };
-
-  const downloadCSV = async () => {
-    setShowExportMenu(false);
-    try {
-      const res = await api.get(`/api/campaigns/${id}/download/csv`, { responseType: 'blob' });
-      const url = window.URL.createObjectURL(new Blob([res.data], { type: 'text/csv' }));
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `${(campaign?.campaign_name ?? 'campaign').replace(/[^a-z0-9]/gi, '_')}_export.csv`;
-      a.click();
-      window.URL.revokeObjectURL(url);
-    } catch {
-      alert('CSV download failed. Please try again.');
     }
   };
 
@@ -190,45 +221,79 @@ export default function CampaignPage() {
           <h1 className="text-2xl font-bold text-gray-900">{campaign.campaign_name}</h1>
           <p className="text-sm text-gray-500 mt-0.5">{counts.total} contacts</p>
         </div>
-        {/* Export dropdown */}
-        <div className="relative">
+
+        {/* ── Export button + dropdown ── */}
+        <div className="relative" ref={exportBtnRef}>
           <button
             onClick={() => setShowExportMenu((v) => !v)}
-            className="btn-secondary flex items-center gap-2"
+            disabled={!!downloading}
+            className="btn-secondary flex items-center gap-2 disabled:opacity-60"
           >
-            <Download className="w-4 h-4" />
-            Export
-            <ChevronDown className="w-3 h-3" />
+            {downloading ? (
+              <svg className="animate-spin w-4 h-4" viewBox="0 0 24 24" fill="none">
+                <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+                <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z" />
+              </svg>
+            ) : (
+              <FileDown className="w-4 h-4" />
+            )}
+            <span>{downloading ? (downloading === 'xlsx' ? 'Downloading…' : 'Downloading…') : 'Export'}</span>
+            <ChevronDown className={`w-3 h-3 transition-transform duration-150 ${showExportMenu ? 'rotate-180' : ''}`} />
           </button>
+
           {showExportMenu && (
             <>
-              {/* Click-outside overlay */}
-              <div
-                className="fixed inset-0 z-10"
-                onClick={() => setShowExportMenu(false)}
-              />
-              <div className="absolute right-0 mt-1 w-52 bg-white rounded-lg shadow-lg border border-gray-200 z-20 overflow-hidden">
-                <button
-                  onClick={downloadExcel}
-                  className="w-full text-left px-4 py-3 text-sm text-gray-700 hover:bg-gray-50 flex items-center gap-3"
-                >
-                  <Download className="w-4 h-4 text-green-600" />
-                  <div>
-                    <p className="font-medium">Download Excel</p>
-                    <p className="text-xs text-gray-400">.xlsx file</p>
-                  </div>
-                </button>
-                <div className="border-t border-gray-100" />
-                <button
-                  onClick={downloadCSV}
-                  className="w-full text-left px-4 py-3 text-sm text-gray-700 hover:bg-gray-50 flex items-center gap-3"
-                >
-                  <FileSpreadsheet className="w-4 h-4 text-blue-600" />
-                  <div>
-                    <p className="font-medium">Export for Google Sheets</p>
-                    <p className="text-xs text-gray-400">.csv file — import into Sheets</p>
-                  </div>
-                </button>
+              {/* click-outside backdrop */}
+              <div className="fixed inset-0 z-10" onClick={() => setShowExportMenu(false)} />
+
+              <div className="absolute right-0 mt-2 z-20 w-72 rounded-2xl bg-white shadow-2xl ring-1 ring-black/5 overflow-hidden">
+                {/* Header */}
+                <div className="px-4 py-3 bg-gradient-to-r from-primary-600 to-purple-600 flex items-center gap-2">
+                  <FileDown className="w-4 h-4 text-white/80" />
+                  <span className="text-sm font-semibold text-white">Export Campaign Data</span>
+                </div>
+
+                <div className="p-2 space-y-1">
+                  {/* Excel option */}
+                  <button
+                    onClick={downloadExcel}
+                    className="w-full group flex items-center gap-3 px-3 py-3 rounded-xl hover:bg-green-50 transition-colors text-left"
+                  >
+                    <div className="flex-shrink-0 w-9 h-9 rounded-lg bg-green-100 flex items-center justify-center group-hover:bg-green-200 transition-colors">
+                      <Table2 className="w-5 h-5 text-green-700" />
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <p className="text-sm font-semibold text-gray-900">Excel Spreadsheet</p>
+                      <p className="text-xs text-gray-500 mt-0.5 truncate">Opens in Microsoft Excel or Apple Numbers</p>
+                    </div>
+                    <span className="flex-shrink-0 text-xs font-mono bg-gray-100 text-gray-500 px-1.5 py-0.5 rounded">.xlsx</span>
+                  </button>
+
+                  {/* Divider */}
+                  <div className="border-t border-gray-100 mx-2" />
+
+                  {/* CSV / Google Sheets option */}
+                  <button
+                    onClick={downloadCSV}
+                    className="w-full group flex items-center gap-3 px-3 py-3 rounded-xl hover:bg-blue-50 transition-colors text-left"
+                  >
+                    <div className="flex-shrink-0 w-9 h-9 rounded-lg bg-blue-100 flex items-center justify-center group-hover:bg-blue-200 transition-colors">
+                      <Sheet className="w-5 h-5 text-blue-700" />
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <p className="text-sm font-semibold text-gray-900">Google Sheets</p>
+                      <p className="text-xs text-gray-500 mt-0.5 truncate">Import via File → Import in Google Sheets</p>
+                    </div>
+                    <span className="flex-shrink-0 text-xs font-mono bg-gray-100 text-gray-500 px-1.5 py-0.5 rounded">.csv</span>
+                  </button>
+                </div>
+
+                {/* Footer note */}
+                <div className="px-4 py-2.5 bg-gray-50 border-t border-gray-100">
+                  <p className="text-xs text-gray-400">
+                    Both formats include original remarks and all call attempt notes in separate columns.
+                  </p>
+                </div>
               </div>
             </>
           )}
@@ -306,13 +371,10 @@ export default function CampaignPage() {
                           onClick={() => setExpandedId(expandedId === contact.id ? null : contact.id)}
                         >
                           {contact.name}
-                          {expandedId === contact.id ? (
-                            <ChevronUp className="w-3 h-3" />
-                          ) : (
-                            <ChevronDown className="w-3 h-3" />
-                          )}
+                          {expandedId === contact.id
+                            ? <ChevronUp className="w-3 h-3" />
+                            : <ChevronDown className="w-3 h-3" />}
                         </button>
-                        {/* Inline remarks editor */}
                         {editRemarksId === contact.id ? (
                           <div className="mt-1 flex items-center gap-1">
                             <input
@@ -325,34 +387,23 @@ export default function CampaignPage() {
                                 if (e.key === 'Escape') cancelEditRemarks();
                               }}
                             />
-                            <button
-                              onClick={() => saveRemarks(contact.id)}
-                              disabled={savingRemarks}
-                              className="p-1 text-green-600 hover:bg-green-50 rounded"
-                              title="Save"
-                            >
+                            <button onClick={() => saveRemarks(contact.id)} disabled={savingRemarks}
+                              className="p-1 text-green-600 hover:bg-green-50 rounded" title="Save">
                               <Check className="w-3 h-3" />
                             </button>
-                            <button
-                              onClick={cancelEditRemarks}
-                              className="p-1 text-gray-400 hover:bg-gray-100 rounded"
-                              title="Cancel"
-                            >
+                            <button onClick={cancelEditRemarks}
+                              className="p-1 text-gray-400 hover:bg-gray-100 rounded" title="Cancel">
                               <X className="w-3 h-3" />
                             </button>
                           </div>
                         ) : (
                           <div className="flex items-center gap-1 group mt-0.5">
                             {contact.original_remarks && (
-                              <p className="text-xs text-gray-500 max-w-xs truncate">
-                                {contact.original_remarks}
-                              </p>
+                              <p className="text-xs text-gray-500 max-w-xs truncate">{contact.original_remarks}</p>
                             )}
-                            <button
-                              onClick={() => startEditRemarks(contact)}
+                            <button onClick={() => startEditRemarks(contact)}
                               className="opacity-0 group-hover:opacity-100 p-0.5 text-gray-400 hover:text-primary-600 rounded transition-opacity"
-                              title="Edit remarks"
-                            >
+                              title="Edit remarks">
                               <Pencil className="w-3 h-3" />
                             </button>
                           </div>
@@ -369,37 +420,25 @@ export default function CampaignPage() {
                     </td>
                     <td className="px-4 py-3">
                       <div className="flex items-center gap-1">
-                        <button
-                          onClick={() => setLogContact(contact)}
-                          className="p-1.5 text-gray-400 hover:text-primary-600 hover:bg-primary-50 rounded-lg"
-                          title="Log call"
-                        >
+                        <button onClick={() => setLogContact(contact)}
+                          className="p-1.5 text-gray-400 hover:text-primary-600 hover:bg-primary-50 rounded-lg" title="Log call">
                           <Phone className="w-4 h-4" />
                         </button>
                         {contact.status !== 'completed' && (
-                          <button
-                            onClick={() => updateStatus(contact, 'completed')}
-                            className="p-1.5 text-gray-400 hover:text-green-600 hover:bg-green-50 rounded-lg"
-                            title="Mark completed"
-                          >
+                          <button onClick={() => updateStatus(contact, 'completed')}
+                            className="p-1.5 text-gray-400 hover:text-green-600 hover:bg-green-50 rounded-lg" title="Mark completed">
                             <CheckCircle className="w-4 h-4" />
                           </button>
                         )}
                         {contact.status !== 'skipped' && (
-                          <button
-                            onClick={() => updateStatus(contact, 'skipped')}
-                            className="p-1.5 text-gray-400 hover:text-gray-600 hover:bg-gray-100 rounded-lg"
-                            title="Skip"
-                          >
+                          <button onClick={() => updateStatus(contact, 'skipped')}
+                            className="p-1.5 text-gray-400 hover:text-gray-600 hover:bg-gray-100 rounded-lg" title="Skip">
                             <SkipForward className="w-4 h-4" />
                           </button>
                         )}
                         {contact.status === 'skipped' && (
-                          <button
-                            onClick={() => updateStatus(contact, 'pending')}
-                            className="p-1.5 text-gray-400 hover:text-orange-600 hover:bg-orange-50 rounded-lg"
-                            title="Reset to pending"
-                          >
+                          <button onClick={() => updateStatus(contact, 'pending')}
+                            className="p-1.5 text-gray-400 hover:text-orange-600 hover:bg-orange-50 rounded-lg" title="Reset to pending">
                             <RotateCcw className="w-4 h-4" />
                           </button>
                         )}
@@ -407,7 +446,6 @@ export default function CampaignPage() {
                     </td>
                   </tr>
 
-                  {/* Expanded history */}
                   {expandedId === contact.id && (
                     <tr>
                       <td colSpan={7} className="bg-gray-50 px-4 py-4 border-b border-gray-200">
@@ -428,7 +466,7 @@ export default function CampaignPage() {
                                       <span className="text-xs text-gray-500">
                                         {format(new Date(att.call_date), 'dd MMM yyyy, HH:mm')}
                                       </span>
-                                      {att.duration_seconds && (
+                                      {att.duration_seconds != null && (
                                         <span className="text-xs text-gray-500">
                                           · {Math.floor(att.duration_seconds / 60)}m {att.duration_seconds % 60}s
                                         </span>
