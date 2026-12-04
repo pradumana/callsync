@@ -2,7 +2,7 @@ import React, { useEffect, useState, useCallback } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import {
   ArrowLeft, Download, Phone, ChevronDown, ChevronUp,
-  CheckCircle, SkipForward, Clock, RotateCcw, Pencil, X, Check
+  CheckCircle, SkipForward, Clock, RotateCcw, Pencil, X, Check, FileSpreadsheet
 } from 'lucide-react';
 import api from '../lib/api';
 import { Campaign, Contact, CallAttempt } from '../types';
@@ -58,6 +58,7 @@ export default function CampaignPage() {
   const [savingRemarks, setSavingRemarks] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [showExportMenu, setShowExportMenu] = useState(false);
 
   const fetchData = useCallback(async () => {
     if (!id) return;
@@ -120,6 +121,7 @@ export default function CampaignPage() {
   };
 
   const downloadExcel = async () => {
+    setShowExportMenu(false);
     try {
       const res = await api.get(`/api/campaigns/${id}/download`, { responseType: 'blob' });
       const url = window.URL.createObjectURL(new Blob([res.data]));
@@ -130,6 +132,21 @@ export default function CampaignPage() {
       window.URL.revokeObjectURL(url);
     } catch {
       alert('Download failed. Please try again.');
+    }
+  };
+
+  const downloadCSV = async () => {
+    setShowExportMenu(false);
+    try {
+      const res = await api.get(`/api/campaigns/${id}/download/csv`, { responseType: 'blob' });
+      const url = window.URL.createObjectURL(new Blob([res.data], { type: 'text/csv' }));
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${(campaign?.campaign_name ?? 'campaign').replace(/[^a-z0-9]/gi, '_')}_export.csv`;
+      a.click();
+      window.URL.revokeObjectURL(url);
+    } catch {
+      alert('CSV download failed. Please try again.');
     }
   };
 
@@ -173,10 +190,49 @@ export default function CampaignPage() {
           <h1 className="text-2xl font-bold text-gray-900">{campaign.campaign_name}</h1>
           <p className="text-sm text-gray-500 mt-0.5">{counts.total} contacts</p>
         </div>
-        <button onClick={downloadExcel} className="btn-secondary flex items-center gap-2">
-          <Download className="w-4 h-4" />
-          Download Excel
-        </button>
+        {/* Export dropdown */}
+        <div className="relative">
+          <button
+            onClick={() => setShowExportMenu((v) => !v)}
+            className="btn-secondary flex items-center gap-2"
+          >
+            <Download className="w-4 h-4" />
+            Export
+            <ChevronDown className="w-3 h-3" />
+          </button>
+          {showExportMenu && (
+            <>
+              {/* Click-outside overlay */}
+              <div
+                className="fixed inset-0 z-10"
+                onClick={() => setShowExportMenu(false)}
+              />
+              <div className="absolute right-0 mt-1 w-52 bg-white rounded-lg shadow-lg border border-gray-200 z-20 overflow-hidden">
+                <button
+                  onClick={downloadExcel}
+                  className="w-full text-left px-4 py-3 text-sm text-gray-700 hover:bg-gray-50 flex items-center gap-3"
+                >
+                  <Download className="w-4 h-4 text-green-600" />
+                  <div>
+                    <p className="font-medium">Download Excel</p>
+                    <p className="text-xs text-gray-400">.xlsx file</p>
+                  </div>
+                </button>
+                <div className="border-t border-gray-100" />
+                <button
+                  onClick={downloadCSV}
+                  className="w-full text-left px-4 py-3 text-sm text-gray-700 hover:bg-gray-50 flex items-center gap-3"
+                >
+                  <FileSpreadsheet className="w-4 h-4 text-blue-600" />
+                  <div>
+                    <p className="font-medium">Export for Google Sheets</p>
+                    <p className="text-xs text-gray-400">.csv file — import into Sheets</p>
+                  </div>
+                </button>
+              </div>
+            </>
+          )}
+        </div>
       </div>
 
       {/* Progress */}

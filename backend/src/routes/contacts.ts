@@ -237,7 +237,8 @@ router.get('/campaign/:campaignId/next', requireAuth, async (req: AuthRequest, r
   const CONTACT_SELECT = `*, call_attempts(id, attempt_number, outcome, remarks, call_date, duration_seconds, follow_up_at)`;
 
   // ── Candidates: overdue follow-ups first, then fresh pending ───────────────
-  const [followUpRes, pendingRes] = await Promise.all([
+  // Only include contacts that are NOT completed (pending, called, in_progress, skipped all come back)
+  const [followUpRes, pendingRes, skippedRes] = await Promise.all([
     supabaseAdmin
       .from('contacts')
       .select(CONTACT_SELECT)
@@ -253,9 +254,16 @@ router.get('/campaign/:campaignId/next', requireAuth, async (req: AuthRequest, r
       .eq('status', 'pending')
       .order('sort_order', { ascending: true })
       .limit(5),
+    supabaseAdmin
+      .from('contacts')
+      .select(CONTACT_SELECT)
+      .eq('campaign_id', req.params.campaignId)
+      .eq('status', 'skipped')
+      .order('sort_order', { ascending: true })
+      .limit(5),
   ]);
 
-  const candidates = [...(followUpRes.data || []), ...(pendingRes.data || [])];
+  const candidates = [...(followUpRes.data || []), ...(pendingRes.data || []), ...(skippedRes.data || [])];
 
   // ── Atomically claim the first candidate still in its expected status ─────
   for (const candidate of candidates) {

@@ -2,7 +2,7 @@ import { Router, Response } from 'express';
 import multer from 'multer';
 import { supabaseAdmin } from '../lib/supabase';
 import { requireAuth, AuthRequest } from '../middleware/auth';
-import { parseContactFile, buildCampaignExcel, buildTemplateExcel, ExportContact } from '../services/excelService';
+import { parseContactFile, buildCampaignExcel, buildTemplateExcel, buildCampaignCSV, ExportContact } from '../services/excelService';
 import { Contact, CallAttempt } from '../types';
 
 const router = Router();
@@ -211,6 +211,63 @@ router.get('/:id/download', requireAuth, async (req: AuthRequest, res: Response)
   res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
   res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
   res.send(buffer);
+});
+
+// ─── Download CSV (for Google Sheets) ─────────────────────────────────────────
+router.get('/:id/download/csv', requireAuth, async (req: AuthRequest, res: Response): Promise<void> => {
+  // Verify ownership
+  const { data: campaign, error: campErr } = await supabaseAdmin
+    .from('campaigns')
+    .select('*')
+    .eq('id', req.params.id)
+    .eq('user_id', req.userId!)
+    .single();
+
+  if (campErr || !campaign) { res.status(404).json({ error: 'Campaign not found' }); return; }
+
+  // Fetch contacts
+  const { data: contacts, error: conErr } = await supabaseAdmin
+    .from('contacts')
+    .select('id, name, phone_number, original_remarks, sort_order')
+    .eq('campaign_id', req.params.id)
+    .order('sort_order', { ascending: true });
+
+  if (conErr || !contacts) { res.status(500).json({ error: conErr?.message }); return; }
+
+  // Fetch all call attempts for this campaign's contacts
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const contactIds = (contacts as any[]).map((c) => c.id as string);
+  let attempts: Pick<CallAttempt, 'contact_id' | 'attempt_number' | 'remarks'>[] = [];
+
+  if (contactIds.length > 0) {
+    const { data: att, error: attErr } = await supabaseAdmin
+      .from('call_attempts')
+      .select('contact_id, attempt_number, remarks')
+      .in('contact_id', contactIds)
+      .order('attempt_number', { ascending: true });
+
+    if (attErr) { res.status(500).json({ error: attErr.message }); return; }
+    attempts = att || [];
+  }
+
+  // Build export contacts
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const exportContacts: ExportContact[] = (contacts as any[]).map((c) => ({
+    name: c.name as string,
+    phone_number: c.phone_number as string,
+    original_remarks: c.original_remarks as string | null,
+    sort_order: c.sort_order as number,
+    attempts: attempts
+      .filter((a) => a.contact_id === c.id)
+      .map((a) => ({ attempt_number: a.attempt_number, remarks: a.remarks })),
+  }));
+
+  const csv = buildCampaignCSV(exportContacts);
+
+  const filename = `${campaign.campaign_name.replace(/[^a-z0-9]/gi, '_')}_export.csv`;
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+  res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+  res.send(csv);
 });
 
 export default router;

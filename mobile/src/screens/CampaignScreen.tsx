@@ -66,10 +66,36 @@ export default function CampaignScreen({ route, navigation }: Props) {
         return;
       }
       const baseUrl = process.env.EXPO_PUBLIC_API_URL || 'http://10.0.2.2:4000';
-      const url = `${baseUrl}/api/campaigns/${campaignId}/download?token=${encodeURIComponent(token)}`;
-      // canOpenURL on https is unreliable for Android package-visibility
-      // reasons; just try to open and catch the failure instead.
-      await Linking.openURL(url);
+
+      Alert.alert(
+        'Export Format',
+        'Choose a format to download.',
+        [
+          {
+            text: 'Excel (.xlsx)',
+            onPress: async () => {
+              const url = `${baseUrl}/api/campaigns/${campaignId}/download?token=${encodeURIComponent(token)}`;
+              try {
+                await Linking.openURL(url);
+              } catch {
+                Alert.alert('Error', 'Failed to open download link. No browser found on this device.');
+              }
+            },
+          },
+          {
+            text: 'Google Sheets (.csv)',
+            onPress: async () => {
+              const url = `${baseUrl}/api/campaigns/${campaignId}/download/csv?token=${encodeURIComponent(token)}`;
+              try {
+                await Linking.openURL(url);
+              } catch {
+                Alert.alert('Error', 'Failed to open download link. No browser found on this device.');
+              }
+            },
+          },
+          { text: 'Cancel', style: 'cancel' },
+        ]
+      );
     } catch {
       Alert.alert('Error', 'Failed to open download link. No browser found on this device.');
     }

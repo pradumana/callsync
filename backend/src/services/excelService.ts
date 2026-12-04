@@ -68,7 +68,17 @@ async function parseExcel(buffer: Buffer): Promise<ContactRow[]> {
     );
   }
 
-  return rows.filter((r) => r.name && r.phone);
+  const filtered = rows.filter((r) => r.name && r.phone);
+
+  // Prevent DoS: reject files with more than 10,000 contacts
+  if (filtered.length > 10000) {
+    throw new Error(
+      'File contains too many contacts (maximum 10,000). ' +
+        'Please split your contact list into smaller files and upload separately.'
+    );
+  }
+
+  return filtered;
 }
 
 function parseCSV(buffer: Buffer): Promise<ContactRow[]> {
@@ -79,6 +89,16 @@ function parseCSV(buffer: Buffer): Promise<ContactRow[]> {
     stream
       .pipe(csv())
       .on('data', (data: Record<string, string>) => {
+        // Prevent DoS: stop parsing if we exceed 10,000 rows
+        if (rows.length >= 10000) {
+          stream.destroy();
+          reject(new Error(
+            'File contains too many contacts (maximum 10,000). ' +
+              'Please split your contact list into smaller files and upload separately.'
+          ));
+          return;
+        }
+
         const keys = Object.keys(data).map((k) => k.toLowerCase().trim());
         const original = Object.keys(data);
 
@@ -100,7 +120,8 @@ function parseCSV(buffer: Buffer): Promise<ContactRow[]> {
 
 /**
  * Build an Excel workbook for a campaign download.
- * Columns: Name | Phone | Remarks | Remarks2 | Remarks3 | ...
+ * Columns: Name | Phone | Original Remarks | Attempt 1 Remarks | Attempt 2 Remarks | ...
+ * Each call attempt gets its own column — the original remarks are never overwritten.
  */
 export async function buildCampaignExcel(contacts: ExportContact[]): Promise<Buffer> {
   const workbook = new ExcelJS.Workbook();
@@ -109,15 +130,15 @@ export async function buildCampaignExcel(contacts: ExportContact[]): Promise<Buf
   // Determine max attempts across all contacts
   const maxAttempts = contacts.reduce((max, c) => Math.max(max, c.attempts.length), 0);
 
-  // Header row
-  const headers: string[] = ['Name', 'Phone', 'Remarks'];
+  // Header row: original remarks first, then one column per attempt
+  const headers: string[] = ['Name', 'Phone', 'Original Remarks'];
   for (let i = 1; i <= maxAttempts; i++) {
-    headers.push(`Remarks${i + 1}`);
+    headers.push(`Attempt ${i} Remarks`);
   }
 
   sheet.addRow(headers);
 
-  // Style header
+  // Style header row
   const headerRow = sheet.getRow(1);
   headerRow.font = { bold: true };
   headerRow.fill = {
@@ -125,6 +146,16 @@ export async function buildCampaignExcel(contacts: ExportContact[]): Promise<Buf
     pattern: 'solid',
     fgColor: { argb: 'FFE0E7FF' },
   };
+  // Colour attempt columns differently so they're visually distinct from the
+  // original remarks column.
+  for (let i = 1; i <= maxAttempts; i++) {
+    const cell = headerRow.getCell(4 + i - 1); // 4th column onward
+    cell.fill = {
+      type: 'pattern',
+      pattern: 'solid',
+      fgColor: { argb: 'FFDBEAFE' }, // light blue
+    };
+  }
   headerRow.commit();
 
   // Data rows — sorted by sort_order
@@ -137,9 +168,9 @@ export async function buildCampaignExcel(contacts: ExportContact[]): Promise<Buf
       contact.original_remarks || '',
     ];
 
-    // Fill attempt remarks in order
-    for (let i = 0; i < maxAttempts; i++) {
-      const attempt = contact.attempts.find((a) => a.attempt_number === i + 1);
+    // Each attempt gets its own column in attempt_number order
+    for (let i = 1; i <= maxAttempts; i++) {
+      const attempt = contact.attempts.find((a) => a.attempt_number === i);
       row.push(attempt?.remarks || '');
     }
 
@@ -195,4 +226,45 @@ export interface ExportContact {
   original_remarks: string | null;
   sort_order: number;
   attempts: Array<{ attempt_number: number; remarks: string | null }>;
+}
+
+/**
+ * Build a CSV string for a campaign export, suitable for Google Sheets import.
+ * Columns: Name | Phone | Original Remarks | Attempt 1 Remarks | Attempt 2 Remarks | ...
+ */
+export function buildCampaignCSV(contacts: ExportContact[]): string {
+  const maxAttempts = contacts.reduce((max, c) => Math.max(max, c.attempts.length), 0);
+
+  const headers = ['Name', 'Phone', 'Original Remarks'];
+  for (let i = 1; i <= maxAttempts; i++) {
+    headers.push(`Attempt ${i} Remarks`);
+  }
+
+  const escapeCSV = (val: string | number | null): string => {
+    const s = val == null ? '' : String(val);
+    // Quote fields that contain commas, quotes, or newlines
+    if (s.includes(',') || s.includes('"') || s.includes('\n')) {
+      return `"${s.replace(/"/g, '""')}"`;
+    }
+    return s;
+  };
+
+  const sorted = [...contacts].sort((a, b) => a.sort_order - b.sort_order);
+
+  const rows: string[] = [headers.map(escapeCSV).join(',')];
+
+  for (const contact of sorted) {
+    const cols: (string | null)[] = [
+      contact.name,
+      contact.phone_number,
+      contact.original_remarks || '',
+    ];
+    for (let i = 1; i <= maxAttempts; i++) {
+      const attempt = contact.attempts.find((a) => a.attempt_number === i);
+      cols.push(attempt?.remarks || '');
+    }
+    rows.push(cols.map(escapeCSV).join(','));
+  }
+
+  return rows.join('\r\n');
 }
