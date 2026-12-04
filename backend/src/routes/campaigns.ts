@@ -193,7 +193,7 @@ async function fetchExportContacts(campaignId: string): Promise<ExportContact[] 
   }));
 }
 
-// ─── Helper: upload buffer to Supabase Storage and return a 60-second signed URL ──
+// ─── Helper: upload buffer to Supabase Storage and return a 5-minute signed URL ──
 async function uploadAndSign(
   userId: string,
   filename: string,
@@ -212,7 +212,9 @@ async function uploadAndSign(
 
   const { data: signedData, error: signErr } = await supabaseAdmin.storage
     .from(BUCKET)
-    .createSignedUrl(path, 60); // 60-second window
+    .createSignedUrl(path, 300, { // 5-minute window
+      download: filename,         // sets Content-Disposition: attachment; filename="..."
+    });
 
   if (signErr || !signedData?.signedUrl) throw new Error(`Could not sign URL: ${signErr?.message}`);
   return signedData.signedUrl;
