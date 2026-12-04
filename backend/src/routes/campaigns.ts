@@ -193,32 +193,6 @@ async function fetchExportContacts(campaignId: string): Promise<ExportContact[] 
   }));
 }
 
-// ─── Helper: upload buffer to Supabase Storage and return a 5-minute signed URL ──
-async function uploadAndSign(
-  userId: string,
-  filename: string,
-  buffer: Buffer,
-  contentType: string
-): Promise<string> {
-  const BUCKET = 'exports';
-  const path = `${userId}/${filename}`;
-
-  // Upsert so repeated downloads don't pile up stale files
-  const { error: upErr } = await supabaseAdmin.storage
-    .from(BUCKET)
-    .upload(path, buffer, { contentType, upsert: true });
-
-  if (upErr) throw new Error(`Storage upload failed: ${upErr.message}`);
-
-  const { data: signedData, error: signErr } = await supabaseAdmin.storage
-    .from(BUCKET)
-    .createSignedUrl(path, 300, { // 5-minute window
-      download: filename,         // sets Content-Disposition: attachment; filename="..."
-    });
-
-  if (signErr || !signedData?.signedUrl) throw new Error(`Could not sign URL: ${signErr?.message}`);
-  return signedData.signedUrl;
-}
 
 // ─── Download Excel ────────────────────────────────────────────────────────────
 router.get('/:id/download', requireAuth, async (req: AuthRequest, res: Response): Promise<void> => {
@@ -237,14 +211,11 @@ router.get('/:id/download', requireAuth, async (req: AuthRequest, res: Response)
   try {
     const buffer = await buildCampaignExcel(exportContacts);
     const safeName = campaign.campaign_name.replace(/[^a-z0-9]/gi, '_');
-    const filename = `${safeName}_${req.params.id}_export.xlsx`;
-    const url = await uploadAndSign(
-      req.userId!,
-      filename,
-      buffer,
-      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
-    );
-    res.json({ url, filename: `${safeName}_export.xlsx` });
+    const filename = `${safeName}_export.xlsx`;
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.setHeader('Content-Length', buffer.byteLength);
+    res.end(buffer);
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : 'Export failed';
     res.status(500).json({ error: msg });
@@ -269,9 +240,11 @@ router.get('/:id/download/csv', requireAuth, async (req: AuthRequest, res: Respo
     const csvString = buildCampaignCSV(exportContacts);
     const buffer = Buffer.from(csvString, 'utf-8');
     const safeName = campaign.campaign_name.replace(/[^a-z0-9]/gi, '_');
-    const filename = `${safeName}_${req.params.id}_export.csv`;
-    const url = await uploadAndSign(req.userId!, filename, buffer, 'text/csv; charset=utf-8');
-    res.json({ url, filename: `${safeName}_export.csv` });
+    const filename = `${safeName}_export.csv`;
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.setHeader('Content-Length', buffer.byteLength);
+    res.end(buffer);
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : 'Export failed';
     res.status(500).json({ error: msg });

@@ -116,10 +116,15 @@ export default function CampaignPage() {
         const body = await res.text();
         throw new Error(`Server error ${res.status}: ${body}`);
       }
-      // Backend returns { url, filename } — URL already has Content-Disposition:attachment
-      // set by Supabase (via the `download` option), so opening it saves the file.
-      const { url } = await res.json() as { url: string; filename: string };
-      window.location.href = url;
+      const blob = await res.blob();
+      const blobUrl = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = blobUrl;
+      a.download = type === 'xlsx' ? 'export.xlsx' : 'export.csv';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 1000);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Unknown error';
       alert(`Download failed: ${msg}`);
