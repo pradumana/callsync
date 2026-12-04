@@ -287,7 +287,7 @@ export default function CallingScreen({ route, navigation }: Props) {
   if (phase === 'loading') {
     return (
       <View style={styles.center}>
-        <ActivityIndicator size="large" color="#4f46e5" />
+        <ActivityIndicator size="large" color="#16a34a" />
         <Text style={{ marginTop: 12, color: '#6b7280' }}>Loading next contact…</Text>
       </View>
     );
@@ -574,7 +574,7 @@ const styles = StyleSheet.create({
   doneTitle: { fontSize: 24, fontFamily: fontFamily.bold, color: '#111827' },
   doneSubtitle: { fontSize: 15, color: '#6b7280', marginTop: 8, textAlign: 'center' },
   backBtn: {
-    marginTop: 24, backgroundColor: '#4f46e5', borderRadius: 12,
+    marginTop: 24, backgroundColor: '#16a34a', borderRadius: 12,
     paddingHorizontal: 24, paddingVertical: 14,
   },
   backBtnText: { color: '#fff', fontSize: 15, fontFamily: fontFamily.semibold },
@@ -586,15 +586,15 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.08, shadowRadius: 8, elevation: 3,
   },
   attemptBadge: {
-    alignSelf: 'flex-start', backgroundColor: '#eef2ff', paddingHorizontal: 10,
+    alignSelf: 'flex-start', backgroundColor: '#dcfce7', paddingHorizontal: 10,
     paddingVertical: 4, borderRadius: 20, marginBottom: 12,
   },
-  attemptBadgeText: { fontSize: 12, color: '#4f46e5', fontFamily: fontFamily.semibold },
+  attemptBadgeText: { fontSize: 12, color: '#16a34a', fontFamily: fontFamily.semibold },
   contactName: { fontSize: 22, fontFamily: fontFamily.bold, color: '#111827', marginBottom: 4 },
-  contactPhone: { fontSize: 17, color: '#4f46e5', fontFamily: Platform.OS === 'ios' ? 'Courier' : 'monospace' },
+  contactPhone: { fontSize: 17, color: '#16a34a', fontFamily: Platform.OS === 'ios' ? 'Courier' : 'monospace' },
   remarksBox: {
     marginTop: 14, backgroundColor: '#f9fafb', borderRadius: 10, padding: 12,
-    borderLeftWidth: 3, borderLeftColor: '#6366f1',
+    borderLeftWidth: 3, borderLeftColor: '#16a34a',
   },
   remarksLabel: { fontSize: 11, fontFamily: fontFamily.semibold, color: '#6b7280', textTransform: 'uppercase', marginBottom: 4, letterSpacing: 0.5 },
   remarksText: { fontSize: 14, color: '#374151' },
@@ -629,9 +629,9 @@ const styles = StyleSheet.create({
   timerChipText: { color: '#fff', fontSize: 32, fontFamily: fontFamily.bold, letterSpacing: 2 },
   callingHint: { fontSize: 12, color: '#6b7280', marginTop: 14, textAlign: 'center' },
   hangupBtn: {
-    marginTop: 20, backgroundColor: '#4f46e5', borderRadius: 14, padding: 18,
+    marginTop: 20, backgroundColor: '#16a34a', borderRadius: 14, padding: 18,
     alignItems: 'center', width: '100%',
-    shadowColor: '#4f46e5', shadowOffset: { width: 0, height: 4 },
+    shadowColor: '#16a34a', shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.3, shadowRadius: 8, elevation: 6,
   },
   hangupBtnText: { color: '#fff', fontSize: 16, fontFamily: fontFamily.semibold },
@@ -674,10 +674,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12, paddingVertical: 10, borderRadius: 10,
     backgroundColor: '#f3f4f6', borderWidth: 1.5, borderColor: '#e5e7eb',
   },
-  outcomeBtnActive: { backgroundColor: '#eef2ff', borderColor: '#6366f1' },
+  outcomeBtnActive: { backgroundColor: '#dcfce7', borderColor: '#16a34a' },
   outcomeEmoji: { fontSize: 16 },
   outcomeBtnText: { fontSize: 13, color: '#374151', fontFamily: fontFamily.medium },
-  outcomeBtnTextActive: { color: '#4f46e5' },
+  outcomeBtnTextActive: { color: '#16a34a' },
   textArea: {
     borderWidth: 1, borderColor: '#d1d5db', borderRadius: 10,
     padding: 12, fontSize: 14, color: '#111827', marginBottom: 14,
@@ -692,19 +692,19 @@ const styles = StyleSheet.create({
     width: 20, height: 20, borderRadius: 5, borderWidth: 2,
     borderColor: '#d1d5db', justifyContent: 'center', alignItems: 'center',
   },
-  checkboxChecked: { backgroundColor: '#4f46e5', borderColor: '#4f46e5' },
+  checkboxChecked: { backgroundColor: '#16a34a', borderColor: '#16a34a' },
   recallSection: { marginBottom: 16 },
   recallQuick: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 10 },
   recallQuickBtn: {
-    paddingHorizontal: 14, paddingVertical: 8, backgroundColor: '#eef2ff',
+    paddingHorizontal: 14, paddingVertical: 8, backgroundColor: '#dcfce7',
     borderRadius: 20,
   },
-  recallQuickText: { fontSize: 13, color: '#4f46e5', fontFamily: fontFamily.medium },
+  recallQuickText: { fontSize: 13, color: '#16a34a', fontFamily: fontFamily.medium },
   recallDateDisplay: { fontSize: 13, color: '#374151', fontFamily: fontFamily.medium },
   saveBtn: {
-    backgroundColor: '#4f46e5', borderRadius: 14, padding: 18,
+    backgroundColor: '#16a34a', borderRadius: 14, padding: 18,
     alignItems: 'center', marginTop: 4,
-    shadowColor: '#4f46e5', shadowOffset: { width: 0, height: 4 },
+    shadowColor: '#16a34a', shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.3, shadowRadius: 8, elevation: 6,
   },
   saveBtnDisabled: { opacity: 0.6 },
@@ -724,7 +724,7 @@ const styles = StyleSheet.create({
   modalTitle: { fontSize: 17, fontFamily: fontFamily.semibold, color: '#111827', marginBottom: 16 },
   modalHint: { fontSize: 12, color: '#6b7280', marginBottom: 16, marginTop: -8 },
   modalBtn: {
-    backgroundColor: '#4f46e5', borderRadius: 12, padding: 14, alignItems: 'center',
+    backgroundColor: '#16a34a', borderRadius: 12, padding: 14, alignItems: 'center',
   },
   modalBtnText: { color: '#fff', fontSize: 15, fontFamily: fontFamily.semibold },
 

@@ -15,7 +15,7 @@ const light: ColorTokens = {
   text: '#111827',
   subtext: '#6b7280',
   border: '#e5e7eb',
-  primary: '#4f46e5',
+  primary: '#16a34a',   // was #4f46e5
 };
 
 const dark: ColorTokens = {
@@ -24,7 +24,7 @@ const dark: ColorTokens = {
   text: '#f1f5f9',
   subtext: '#94a3b8',
   border: '#334155',
-  primary: '#6366f1',
+  primary: '#22c55e',   // was #6366f1
 };
 
 /** Returns the active color palette, following the OS appearance setting. */

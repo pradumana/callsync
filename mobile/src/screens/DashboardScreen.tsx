@@ -211,7 +211,7 @@ const makeStyles = (colors: ColorTokens) => StyleSheet.create({
   campaignInfo: { flexDirection: 'row', alignItems: 'center', gap: 12, flex: 1 },
   campaignIcon: {
     width: 44, height: 44, borderRadius: 12,
-    backgroundColor: '#eef2ff', justifyContent: 'center', alignItems: 'center',
+    backgroundColor: '#dcfce7', justifyContent: 'center', alignItems: 'center',
   },
   campaignText: { flex: 1 },
   campaignName: { fontSize: 15, fontFamily: fontFamily.semibold, color: colors.text },

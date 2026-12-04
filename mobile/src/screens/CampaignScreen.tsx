@@ -118,7 +118,7 @@ export default function CampaignScreen({ route, navigation }: Props) {
   if (loading) {
     return (
       <View style={styles.center}>
-        <ActivityIndicator size="large" color="#4f46e5" />
+        <ActivityIndicator size="large" color="#16a34a" />
       </View>
     );
   }
@@ -228,31 +228,31 @@ const styles = StyleSheet.create({
   center: { flex: 1, justifyContent: 'center', alignItems: 'center' },
   topActions: { flexDirection: 'row', margin: 16, gap: 10, alignItems: 'stretch' },
   startBtn: {
-    backgroundColor: '#4f46e5', borderRadius: 14, padding: 18,
+    backgroundColor: '#16a34a', borderRadius: 14, padding: 18,
     alignItems: 'center',
-    shadowColor: '#4f46e5', shadowOffset: { width: 0, height: 4 },
+    shadowColor: '#16a34a', shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.3, shadowRadius: 8, elevation: 6,
   },
   startBtnText: { color: '#fff', fontSize: 18, fontFamily: fontFamily.bold },
   downloadBtn: {
     backgroundColor: '#fff', borderRadius: 14, padding: 18,
     alignItems: 'center', justifyContent: 'center',
-    borderWidth: 1.5, borderColor: '#4f46e5', minWidth: 80,
+    borderWidth: 1.5, borderColor: '#16a34a', minWidth: 80,
   },
-  downloadBtnText: { color: '#4f46e5', fontSize: 14, fontFamily: fontFamily.bold },
+  downloadBtnText: { color: '#16a34a', fontSize: 14, fontFamily: fontFamily.bold },
   progressSection: { marginHorizontal: 16, marginBottom: 12, backgroundColor: '#fff', borderRadius: 14, padding: 16 },
   progressHeader: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 8 },
   progressLabel: { fontSize: 14, fontFamily: fontFamily.medium, color: '#374151' },
-  progressPct: { fontSize: 14, fontFamily: fontFamily.bold, color: '#4f46e5' },
+  progressPct: { fontSize: 14, fontFamily: fontFamily.bold, color: '#16a34a' },
   progressTrack: { height: 8, backgroundColor: '#e5e7eb', borderRadius: 4, overflow: 'hidden', marginBottom: 12 },
-  progressFill: { height: 8, backgroundColor: '#4f46e5', borderRadius: 4 },
+  progressFill: { height: 8, backgroundColor: '#16a34a', borderRadius: 4 },
   stats: { flexDirection: 'row', justifyContent: 'space-around' },
   stat: { alignItems: 'center' },
   statNum: { fontSize: 20, fontFamily: fontFamily.bold },
   statLabel: { fontSize: 11, color: '#6b7280', marginTop: 2 },
   filterRow: { flexDirection: 'row', paddingHorizontal: 12, marginBottom: 8, flexWrap: 'wrap', gap: 6 },
   filterPill: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 20, backgroundColor: '#e5e7eb' },
-  filterPillActive: { backgroundColor: '#4f46e5' },
+  filterPillActive: { backgroundColor: '#16a34a' },
   filterPillText: { fontSize: 12, color: '#374151', fontFamily: fontFamily.medium },
   filterPillTextActive: { color: '#fff' },
   contactCard: {

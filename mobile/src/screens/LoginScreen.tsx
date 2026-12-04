@@ -1,7 +1,7 @@
 import React, { useState, useMemo } from 'react';
 import {
   View, Text, TextInput, TouchableOpacity, StyleSheet,
-  KeyboardAvoidingView, Platform, ScrollView, ActivityIndicator, Alert,
+  KeyboardAvoidingView, Platform, ScrollView, ActivityIndicator, Alert, Image,
 } from 'react-native';
 import { useAuth } from '../contexts/AuthContext';
 import { supabase } from '../lib/supabase';
@@ -61,9 +61,11 @@ export default function LoginScreen() {
       <ScrollView contentContainerStyle={styles.container}>
         {/* Logo */}
         <View style={styles.logo}>
-          <View style={styles.logoBox}>
-            <Text style={styles.logoIcon}>📞</Text>
-          </View>
+          <Image
+            source={require('../../assets/icon.png')}
+            style={styles.logoImage}
+            resizeMode="contain"
+          />
           <Text style={styles.title}>CallSync</Text>
           <Text style={styles.subtitle}>Calling assistant</Text>
         </View>
@@ -125,11 +127,7 @@ const makeStyles = (colors: ColorTokens) => StyleSheet.create({
   flex: { flex: 1, backgroundColor: colors.background },
   container: { flexGrow: 1, justifyContent: 'center', padding: 24 },
   logo: { alignItems: 'center', marginBottom: 32 },
-  logoBox: {
-    width: 64, height: 64, borderRadius: 16,
-    backgroundColor: colors.primary, justifyContent: 'center', alignItems: 'center', marginBottom: 12,
-  },
-  logoIcon: { fontSize: 28 },
+  logoImage: { width: 80, height: 80, marginBottom: 12 },
   title: { fontSize: 28, fontFamily: fontFamily.bold, color: colors.text },
   subtitle: { fontSize: 14, color: colors.subtext, marginTop: 4 },
   card: {

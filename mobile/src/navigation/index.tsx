@@ -26,7 +26,7 @@ export default function Navigation() {
   if (loading) {
     return (
       <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center' }}>
-        <ActivityIndicator size="large" color="#4f46e5" />
+        <ActivityIndicator size="large" color="#16a34a" />
       </View>
     );
   }
@@ -37,7 +37,7 @@ export default function Navigation() {
     >
       <Stack.Navigator
         screenOptions={{
-          headerStyle: { backgroundColor: '#4f46e5' },
+          headerStyle: { backgroundColor: '#16a34a' },
           headerTintColor: '#fff',
           headerTitleStyle: { fontFamily: fontFamily.semibold },
         }}
