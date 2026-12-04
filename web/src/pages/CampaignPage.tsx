@@ -118,12 +118,20 @@ export default function CampaignPage() {
       }
       // Backend now returns { url, filename } — download via signed URL
       const { url, filename } = await res.json() as { url: string; filename: string };
+      // Use fetch to get the actual file bytes, then create a local blob URL.
+      // Opening the Supabase signed URL directly would navigate the tab (no
+      // Content-Disposition header on the CDN response in some browsers).
+      const fileRes = await fetch(url);
+      if (!fileRes.ok) throw new Error(`Storage fetch failed: ${fileRes.status}`);
+      const blob = await fileRes.blob();
+      const blobUrl = URL.createObjectURL(blob);
       const a = document.createElement('a');
-      a.href = url;
+      a.href = blobUrl;
       a.download = filename;
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 250);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Unknown error';
       alert(`Download failed: ${msg}`);
