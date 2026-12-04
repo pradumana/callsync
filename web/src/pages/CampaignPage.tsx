@@ -107,24 +107,10 @@ export default function CampaignPage() {
       if (!token) { alert('Session expired. Please sign in again.'); return; }
       const apiBase = import.meta.env.VITE_API_URL || 'http://localhost:4000';
       const endpoint = type === 'xlsx'
-        ? `${apiBase}/api/campaigns/${id}/download`
-        : `${apiBase}/api/campaigns/${id}/download/csv`;
-      const res = await fetch(endpoint, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      if (!res.ok) {
-        const body = await res.text();
-        throw new Error(`Server error ${res.status}: ${body}`);
-      }
-      const blob = await res.blob();
-      const blobUrl = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = blobUrl;
-      a.download = type === 'xlsx' ? 'export.xlsx' : 'export.csv';
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      setTimeout(() => URL.revokeObjectURL(blobUrl), 1000);
+        ? `${apiBase}/api/campaigns/${id}/download?token=${encodeURIComponent(token)}`
+        : `${apiBase}/api/campaigns/${id}/download/csv?token=${encodeURIComponent(token)}`;
+      // Open directly — browser receives Content-Disposition:attachment and saves the file
+      window.open(endpoint, '_blank');
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Unknown error';
       alert(`Download failed: ${msg}`);
