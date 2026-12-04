@@ -156,28 +156,16 @@ router.delete('/:id', requireAuth, async (req: AuthRequest, res: Response): Prom
   res.json({ success: true });
 });
 
-// ─── Download Excel ────────────────────────────────────────────────────────────
-router.get('/:id/download', requireAuth, async (req: AuthRequest, res: Response): Promise<void> => {
-  // Verify ownership
-  const { data: campaign, error: campErr } = await supabaseAdmin
-    .from('campaigns')
-    .select('*')
-    .eq('id', req.params.id)
-    .eq('user_id', req.userId!)
-    .single();
-
-  if (campErr || !campaign) { res.status(404).json({ error: 'Campaign not found' }); return; }
-
-  // Fetch contacts
+// ─── Helper: fetch contacts + attempts for a campaign ────────────────────────
+async function fetchExportContacts(campaignId: string): Promise<ExportContact[] | { error: string }> {
   const { data: contacts, error: conErr } = await supabaseAdmin
     .from('contacts')
     .select('id, name, phone_number, original_remarks, sort_order')
-    .eq('campaign_id', req.params.id)
+    .eq('campaign_id', campaignId)
     .order('sort_order', { ascending: true });
 
-  if (conErr || !contacts) { res.status(500).json({ error: conErr?.message }); return; }
+  if (conErr || !contacts) return { error: conErr?.message ?? 'Failed to fetch contacts' };
 
-  // Fetch all call attempts for this campaign's contacts
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const contactIds = (contacts as any[]).map((c) => c.id as string);
   let attempts: Pick<CallAttempt, 'contact_id' | 'attempt_number' | 'remarks'>[] = [];
@@ -189,13 +177,12 @@ router.get('/:id/download', requireAuth, async (req: AuthRequest, res: Response)
       .in('contact_id', contactIds)
       .order('attempt_number', { ascending: true });
 
-    if (attErr) { res.status(500).json({ error: attErr.message }); return; }
+    if (attErr) return { error: attErr.message };
     attempts = att || [];
   }
 
-  // Build export contacts
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const exportContacts: ExportContact[] = (contacts as any[]).map((c) => ({
+  return (contacts as any[]).map((c) => ({
     name: c.name as string,
     phone_number: c.phone_number as string,
     original_remarks: c.original_remarks as string | null,
@@ -204,18 +191,66 @@ router.get('/:id/download', requireAuth, async (req: AuthRequest, res: Response)
       .filter((a) => a.contact_id === c.id)
       .map((a) => ({ attempt_number: a.attempt_number, remarks: a.remarks })),
   }));
+}
 
-  const buffer = await buildCampaignExcel(exportContacts);
+// ─── Helper: upload buffer to Supabase Storage and return a 60-second signed URL ──
+async function uploadAndSign(
+  userId: string,
+  filename: string,
+  buffer: Buffer,
+  contentType: string
+): Promise<string> {
+  const BUCKET = 'exports';
+  const path = `${userId}/${filename}`;
 
-  const filename = `${campaign.campaign_name.replace(/[^a-z0-9]/gi, '_')}_export.xlsx`;
-  res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-  res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
-  res.send(buffer);
+  // Upsert so repeated downloads don't pile up stale files
+  const { error: upErr } = await supabaseAdmin.storage
+    .from(BUCKET)
+    .upload(path, buffer, { contentType, upsert: true });
+
+  if (upErr) throw new Error(`Storage upload failed: ${upErr.message}`);
+
+  const { data: signedData, error: signErr } = await supabaseAdmin.storage
+    .from(BUCKET)
+    .createSignedUrl(path, 60); // 60-second window
+
+  if (signErr || !signedData?.signedUrl) throw new Error(`Could not sign URL: ${signErr?.message}`);
+  return signedData.signedUrl;
+}
+
+// ─── Download Excel ────────────────────────────────────────────────────────────
+router.get('/:id/download', requireAuth, async (req: AuthRequest, res: Response): Promise<void> => {
+  const { data: campaign, error: campErr } = await supabaseAdmin
+    .from('campaigns')
+    .select('*')
+    .eq('id', req.params.id)
+    .eq('user_id', req.userId!)
+    .single();
+
+  if (campErr || !campaign) { res.status(404).json({ error: 'Campaign not found' }); return; }
+
+  const exportContacts = await fetchExportContacts(req.params.id);
+  if ('error' in exportContacts) { res.status(500).json(exportContacts); return; }
+
+  try {
+    const buffer = await buildCampaignExcel(exportContacts);
+    const safeName = campaign.campaign_name.replace(/[^a-z0-9]/gi, '_');
+    const filename = `${safeName}_${req.params.id}_export.xlsx`;
+    const url = await uploadAndSign(
+      req.userId!,
+      filename,
+      buffer,
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    );
+    res.json({ url, filename: `${safeName}_export.xlsx` });
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : 'Export failed';
+    res.status(500).json({ error: msg });
+  }
 });
 
 // ─── Download CSV (for Google Sheets) ─────────────────────────────────────────
 router.get('/:id/download/csv', requireAuth, async (req: AuthRequest, res: Response): Promise<void> => {
-  // Verify ownership
   const { data: campaign, error: campErr } = await supabaseAdmin
     .from('campaigns')
     .select('*')
@@ -225,49 +260,20 @@ router.get('/:id/download/csv', requireAuth, async (req: AuthRequest, res: Respo
 
   if (campErr || !campaign) { res.status(404).json({ error: 'Campaign not found' }); return; }
 
-  // Fetch contacts
-  const { data: contacts, error: conErr } = await supabaseAdmin
-    .from('contacts')
-    .select('id, name, phone_number, original_remarks, sort_order')
-    .eq('campaign_id', req.params.id)
-    .order('sort_order', { ascending: true });
+  const exportContacts = await fetchExportContacts(req.params.id);
+  if ('error' in exportContacts) { res.status(500).json(exportContacts); return; }
 
-  if (conErr || !contacts) { res.status(500).json({ error: conErr?.message }); return; }
-
-  // Fetch all call attempts for this campaign's contacts
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const contactIds = (contacts as any[]).map((c) => c.id as string);
-  let attempts: Pick<CallAttempt, 'contact_id' | 'attempt_number' | 'remarks'>[] = [];
-
-  if (contactIds.length > 0) {
-    const { data: att, error: attErr } = await supabaseAdmin
-      .from('call_attempts')
-      .select('contact_id, attempt_number, remarks')
-      .in('contact_id', contactIds)
-      .order('attempt_number', { ascending: true });
-
-    if (attErr) { res.status(500).json({ error: attErr.message }); return; }
-    attempts = att || [];
+  try {
+    const csvString = buildCampaignCSV(exportContacts);
+    const buffer = Buffer.from(csvString, 'utf-8');
+    const safeName = campaign.campaign_name.replace(/[^a-z0-9]/gi, '_');
+    const filename = `${safeName}_${req.params.id}_export.csv`;
+    const url = await uploadAndSign(req.userId!, filename, buffer, 'text/csv; charset=utf-8');
+    res.json({ url, filename: `${safeName}_export.csv` });
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : 'Export failed';
+    res.status(500).json({ error: msg });
   }
-
-  // Build export contacts
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const exportContacts: ExportContact[] = (contacts as any[]).map((c) => ({
-    name: c.name as string,
-    phone_number: c.phone_number as string,
-    original_remarks: c.original_remarks as string | null,
-    sort_order: c.sort_order as number,
-    attempts: attempts
-      .filter((a) => a.contact_id === c.id)
-      .map((a) => ({ attempt_number: a.attempt_number, remarks: a.remarks })),
-  }));
-
-  const csv = buildCampaignCSV(exportContacts);
-
-  const filename = `${campaign.campaign_name.replace(/[^a-z0-9]/gi, '_')}_export.csv`;
-  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
-  res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
-  res.send(csv);
 });
 
 export default router;

@@ -97,71 +97,43 @@ export default function CampaignPage() {
     return () => window.removeEventListener('scroll', close);
   }, [showExportMenu]);
 
-  const triggerDownload = (blob: Blob, filename: string) => {
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    // Delay revoke so Safari has time to initiate the download
-    setTimeout(() => URL.revokeObjectURL(url), 250);
-  };
-
-  const safeName = (campaign?.campaign_name ?? 'campaign').replace(/[^a-z0-9]/gi, '_');
-
-  const downloadExcel = async () => {
+  const downloadFile = async (type: 'xlsx' | 'csv') => {
     setShowExportMenu(false);
     if (downloading) return;
-    setDownloading('xlsx');
+    setDownloading(type);
     try {
       const { data: sessionData } = await supabase.auth.getSession();
       const token = sessionData.session?.access_token;
       if (!token) { alert('Session expired. Please sign in again.'); return; }
       const apiBase = import.meta.env.VITE_API_URL || 'http://localhost:4000';
-      const res = await fetch(`${apiBase}/api/campaigns/${id}/download`, {
+      const endpoint = type === 'xlsx'
+        ? `${apiBase}/api/campaigns/${id}/download`
+        : `${apiBase}/api/campaigns/${id}/download/csv`;
+      const res = await fetch(endpoint, {
         headers: { Authorization: `Bearer ${token}` },
       });
-      if (!res.ok) throw new Error(`Server error ${res.status}`);
-      const buf = await res.arrayBuffer();
-      if (buf.byteLength < 100) throw new Error('Empty response');
-      const blob = new Blob([buf], {
-        type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-      });
-      triggerDownload(blob, `${safeName}_export.xlsx`);
+      if (!res.ok) {
+        const body = await res.text();
+        throw new Error(`Server error ${res.status}: ${body}`);
+      }
+      // Backend now returns { url, filename } — download via signed URL
+      const { url, filename } = await res.json() as { url: string; filename: string };
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Unknown error';
-      alert(`Excel download failed: ${msg}`);
+      alert(`Download failed: ${msg}`);
     } finally {
       setDownloading(null);
     }
   };
 
-  const downloadCSV = async () => {
-    setShowExportMenu(false);
-    if (downloading) return;
-    setDownloading('csv');
-    try {
-      const { data: sessionData } = await supabase.auth.getSession();
-      const token = sessionData.session?.access_token;
-      if (!token) { alert('Session expired. Please sign in again.'); return; }
-      const apiBase = import.meta.env.VITE_API_URL || 'http://localhost:4000';
-      const res = await fetch(`${apiBase}/api/campaigns/${id}/download/csv`, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      if (!res.ok) throw new Error(`Server error ${res.status}`);
-      const buf = await res.arrayBuffer();
-      if (buf.byteLength < 10) throw new Error('Empty response');
-      const blob = new Blob([buf], { type: 'text/csv;charset=utf-8;' });
-      triggerDownload(blob, `${safeName}_export.csv`);
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Unknown error';
-      alert(`CSV download failed: ${msg}`);
-    } finally {
-      setDownloading(null);
-    }
-  };
+  const downloadExcel = () => downloadFile('xlsx');
+  const downloadCSV = () => downloadFile('csv');
 
   const updateStatus = async (contact: Contact, status: Contact['status']) => {
     try {
